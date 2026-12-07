@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- HACCP Zentrale (macOS launchd). Replace /opt/haccp-app with the checkout path, copy to
+     ~/Library/LaunchAgents/org.haccplabels.zentrale.plist and load it with launchctl.
+     No secrets in here: accounts live in data-zentrale/config.json (password hashes only). -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.haccplabels.zentrale</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/node</string>
+		<string>/opt/haccp-app/zentrale.js</string>
+	</array>
+
+	<key>WorkingDirectory</key>
+	<string>/opt/haccp-app</string>
+
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PORT</key>
+		<string>3160</string>
+		<key>PATH</key>
+		<string>/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+
+	<key>StandardOutPath</key>
+	<string>/opt/haccp-app/logs/zentrale.log</string>
+	<key>StandardErrorPath</key>
+	<string>/opt/haccp-app/logs/zentrale.err.log</string>
+</dict>
+</plist>

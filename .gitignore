@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+
+# Logs
+logs/
+*.log
+
+# Live data and secrets
+data/
+data-zentrale/
+
+# Local launchd plists and Android signing stay on the machine.
+*.local.plist
+
+# Android shell build, served for download only
+public/download/

@@ -1,0 +1,18 @@
+# Build output
+.gradle/
+build/
+app/build/
+local.properties
+# Your Zentrale address
+haccp.properties
+
+# Signing data stays on this machine
+keystore.properties
+*.keystore
+*.jks
+
+# macOS
+.DS_Store
+
+# Built APKs
+dist/
