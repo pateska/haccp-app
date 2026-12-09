@@ -1297,7 +1297,12 @@ Object.assign(EN, {
   'Mindestens eine Person muss aktiv bleiben.': 'At least one person must stay active.', 'Ungültige Aktion.': 'Invalid action.', 'Ungültige Daten.': 'Invalid data.',
   'Ungültiges Foto.': 'Invalid photo.', 'PIN falsch.': 'Wrong PIN.', 'Zu viele Versuche. Bitte in 5 Minuten erneut.': 'Too many attempts. Please try again in 5 minutes.',
   'Benutzername oder Passwort falsch, oder kein Zugang zu diesem Standort.': 'Wrong username or password, or no access to this site.',
-  'Der Zugang wurde entzogen.': 'The access was withdrawn.', 'Produkte und Einstellungen werden in der Zentrale (Web) gepflegt.': 'Products and settings are managed in the head office (web).',
+  'Der Zugang wurde entzogen.': 'The access was withdrawn.', 'Einstellungen werden in der Zentrale (Web) gepflegt.': 'Settings are managed in the head office (web).',
+  'Aus Vorlage laden': 'Load from template', 'Produkte aus der Vorlage': 'Products from the template', 'Übernehmen': 'Add',
+  'Die Vorlage der Zentrale hat keine Produkte, die hier fehlen.': 'The head office template has no products that are missing here.',
+  'Diese Produkte stehen in der Vorlage der Zentrale, aber noch nicht in der Liste dieses Standorts. Vorhandene Produkte bleiben unverändert; Haltbarkeit und Allergene danach hier prüfen, da die Marken je Standort abweichen können.': 'These products are in the head office template but not yet in this site\'s list. Existing products stay unchanged; check shelf life and allergens here afterwards, as brands can differ per site.',
+  'Alle auswählen': 'Select all', 'Produkte übernommen.': 'products added.',
+  'Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße, Zugänge und die Produktvorlage kommen stündlich aus der Zentrale. Die Produkte pflegt jeder Standort selbst.': 'After every change the tablet sends within about 2 minutes, without internet as soon as it is back. Label size, accesses and the product template come from the head office every hour. Each site keeps its own products.',
   'Aufgabe nicht gefunden.': 'Task not found.', 'Kein Foto vorhanden.': 'No photo yet.', 'Etikett nicht gefunden.': 'Label not found.',
   'Dieses Etikett ist schon abgeschlossen.': 'This label is already closed.', 'Das Tablet ist noch nicht eingerichtet.': 'The tablet is not set up yet.'
 });
@@ -1398,8 +1403,8 @@ const ADMIN_TABS = [
   { id: 'printer', text: 'Drucker', show: () => NATIVE_PRINTER && can('fridges'), view: () => viewAdminPrinter() },
   { id: 'label', text: 'Etikett', show: () => isOwner() || (LOCAL && isAdmin()), view: () => viewAdminLabel() }
 ];
-// On the tablet, products and settings come from the Zentrale (web); here they are read-only.
-const canProducts = () => !LOCAL && can('products');
+// Each restaurant keeps its own products (brands and shelf lives differ); the Zentrale's list is the template.
+const canProducts = () => can('products');
 const PERM_TEXT = { staff: 'Personal', fridges: 'Kühlgeräte', cleaning: 'Reinigung', quick: 'Freie Etiketten', products: 'Produkte bearbeiten', reports: 'Berichte' };
 function adminFrame(tab, body) {
   const tabBtn = t => '<a class="pill' + (tab === t.id ? ' on' : '') + '" href="#/admin/' + t.id + '">' + tx(t.text)
@@ -1507,7 +1512,8 @@ function openProductForm(draft) {
   if (!draft.id) $('#p-name').focus();
 }
 function viewAdminProducts() {
-  return adminFrame('products', '<section class="stack tight fill" aria-label="' + tx('Produktliste') + '"><div class="search-row"><label class="sr" for="p-search">' + tx('Suchen') + '</label><input id="p-search" class="search" type="search" placeholder="' + tx('Produkt suchen') + '" value="' + esc(app.admin.q) + '">' + (canProducts() ? '<button class="btn primary" data-a="newProduct">' + tx('+ Neu') + '</button>' : '') + '</div>'
+  return adminFrame('products', '<section class="stack tight fill" aria-label="' + tx('Produktliste') + '"><div class="search-row"><label class="sr" for="p-search">' + tx('Suchen') + '</label><input id="p-search" class="search" type="search" placeholder="' + tx('Produkt suchen') + '" value="' + esc(app.admin.q) + '">' + (canProducts() && LOCAL ? '<button class="btn" data-a="templateProducts">' + tx('Aus Vorlage laden') + '</button>' : '')
+    + (canProducts() ? '<button class="btn primary" data-a="newProduct">' + tx('+ Neu') + '</button>' : '') + '</div>'
     + '<div class="card list-rows" id="product-rows">' + productRowsHtml() + '</div></section>');
 }
 function viewAdminStaff() {
@@ -1702,7 +1708,7 @@ function viewAdminSync() {
     + '<dl class="facts"><dt>' + tx('Zentrale') + '</dt><dd>' + esc(d.url || '–') + '</dd>'
     + '<dt>' + tx('Gekoppelt seit') + '</dt><dd>' + esc(d.paired ? when(d.pairedAt) : tx('nicht gekoppelt')) + '</dd>'
     + '<dt>' + tx('Letzter Abgleich') + '</dt><dd>' + esc(when(d.lastSync)) + '</dd></dl>'
-    + '<p class="hint">' + tx('Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Produkte, Etikettgröße und Zugänge kommen stündlich aus der Zentrale; dort werden sie auch bearbeitet.') + '</p>'
+    + '<p class="hint">' + tx('Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße, Zugänge und die Produktvorlage kommen stündlich aus der Zentrale. Die Produkte pflegt jeder Standort selbst.') + '</p>'
     + (d.paired ? '<div class="btn-row end"><button class="btn primary" data-a="syncNow">' + tx('Jetzt abgleichen') + '</button></div>' : '') + '</div>'
     + (d.paired ? '' : '<form class="card form" data-form="pair"><h2>' + tx('Neu koppeln') + '</h2><p class="hint">' + tx('Code aus der Zentrale beim Standort „Tablet koppeln“. Die Einträge auf diesem Tablet bleiben erhalten.') + '</p>'
       + '<div class="field"><label for="pair-code">' + tx('Kopplungscode') + '</label><input id="pair-code" name="code" class="pair-input" required maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX"></div>'
@@ -2054,6 +2060,17 @@ const actions = {
   newProduct() { openProductForm(emptyProduct()); },
   editProduct(el) { openProductForm(clone(app.state.products.find(p => p.id === el.dataset.id))); },
   cancelProduct() { app.admin.draft = null; closeModal(); },
+  async templateProducts() {
+    const res = await call('/api/admin/products/template', {});
+    if (!res) return;
+    if (!res.missing.length) { toast(tx('Die Vorlage der Zentrale hat keine Produkte, die hier fehlen.')); return; }
+    openModal('<form data-form="template"><div class="modal-scroll form"><h2>' + tx('Produkte aus der Vorlage') + ' (' + res.missing.length + ')</h2>'
+      + '<p class="hint">' + tx('Diese Produkte stehen in der Vorlage der Zentrale, aber noch nicht in der Liste dieses Standorts. Vorhandene Produkte bleiben unverändert; Haltbarkeit und Allergene danach hier prüfen, da die Marken je Standort abweichen können.') + '</p>'
+      + '<label class="check"><input type="checkbox" data-a="templateAll" checked>' + tx('Alle auswählen') + '</label>'
+      + res.missing.map(p => '<label class="check"><input type="checkbox" name="tpl" value="' + esc(p.id) + '" checked>' + esc(p.name) + ' <span class="sub">· ' + esc(p.group) + '</span></label>').join('')
+      + '</div><div class="modal-foot btn-row end"><button type="button" class="btn" data-a="cancelProduct">' + tx('Abbrechen') + '</button><button class="btn primary">' + tx('Übernehmen') + '</button></div></form>', 'wide');
+  },
+  templateAll(el) { document.querySelectorAll('#modal-root input[name="tpl"]').forEach(x => { x.checked = el.checked; }); },
   toggleStation(el) {
     const d = app.admin.draft;
     const on = !d.stations.includes(el.dataset.s);
@@ -2172,6 +2189,15 @@ const forms = {
     app.log.selected = res.label;
     renderLogParts();
     printLabel(res.label, qty);
+  },
+  async template(f) {
+    const ids = f.getAll('tpl');
+    if (!ids.length) { closeModal(); return; }
+    const res = await call('/api/admin/products/template', { apply: true, ids });
+    if (!res) return;
+    closeModal();
+    toast(res.added + ' ' + tx('Produkte übernommen.'));
+    render();
   },
   async product() {
     readProductForm();

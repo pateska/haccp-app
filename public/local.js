@@ -4,7 +4,9 @@
 // app (HaccpNative): 'site' holds this restaurant's records, 'central' the Zentrale's config (this
 // restaurant's part) and products, 'tablet' which restaurant this tablet belongs to, 'restore' the
 // Zentrale's last copy of the records, received when pairing. The app exchanges 'site' and
-// 'central' with the Zentrale; products, settings and accesses are edited there.
+// 'central' with the Zentrale; settings and accesses are edited there. Products belong to the
+// restaurant (site.products, sent with its records): the Zentrale's list is only the template, copied in
+// on the first start and loadable later ("Aus Vorlage laden"), since each restaurant buys its own brands.
 (function () {
   const N = window.HaccpNative;
   if (!N || typeof N.loadFile !== 'function') return;
@@ -26,6 +28,14 @@
     staff: [], devices: [], areas: [], tasks: [], cleanings: [],
     labelSeq: 0, labels: [], temps: [], quickHidden: [], audit: []
   });
+  const clone = v => JSON.parse(JSON.stringify(v));
+  // The restaurant's own product list; a tablet without one starts from the Zentrale's template.
+  function ensureProducts() {
+    if (!site || Array.isArray(site.products)) return;
+    site.products = clone((central && central.products) || []);
+    core.note(getState(), 'System', 'Produkte aus der Vorlage der Zentrale übernommen: ' + site.products.length);
+    saveSite();
+  }
   const ready = () => !!(central && tablet && site && site.siteId === tablet.siteId && siteInfo());
   const hasRecords = x => !!x && ['labels', 'temps', 'cleanings', 'staff', 'devices', 'areas'].some(k => (x[k] || []).length);
 
@@ -57,7 +67,6 @@
     if (!ready()) throw new ApiError(409, 'Das Tablet ist noch nicht eingerichtet.');
     const info = siteInfo();
     Object.defineProperties(site, {
-      products: { value: central.products, configurable: true, enumerable: false, writable: true },
       settings: { value: central.config.settings, configurable: true, enumerable: false, writable: true },
       site: { value: { id: info.id, name: info.name, code: info.code }, configurable: true, enumerable: false, writable: true },
       mode: { value: central.config.mode, configurable: true, enumerable: false, writable: true },
@@ -71,7 +80,7 @@
     site.updatedAt = new Date().toISOString();
     write('site', site);
   }
-  // Products and settings are the Zentrale's; the tablet never saves them (see BLOCKED).
+  // Settings are the Zentrale's; the tablet never saves them (see BLOCKED). Products are saved with the site.
   const core = C.createCore({ getState, save: () => saveSite() });
 
   // --- From the Zentrale: going live and test data ----------------------------------
@@ -87,6 +96,7 @@
     if (!cfg || !cfg.resetId || !site || site.resetApplied === cfg.resetId) return;
     archive('TEST-Archiv-' + cfg.resetId);
     core.clearRecords(site);
+    if (cfg.resetClearsTestValues && Array.isArray(site.products)) core.clearTestValues(site.products);
     site.resetApplied = cfg.resetId;
     core.note(getState(), 'System', 'Echtbetrieb gestartet: Testdaten gelöscht (Archivkopie auf dem Tablet)');
     saveSite();
@@ -96,8 +106,9 @@
     const cfg = central.config;
     if (cfg.mode !== 'test' || !cfg.testDataId || site.testDataApplied === cfg.testDataId) return;
     const n = core.fillTestSite(getState());
+    const p = C.fillTestProducts(site.products);
     site.testDataApplied = cfg.testDataId;
-    core.note(getState(), 'System', 'Testdaten aus der Zentrale: ' + n.fridges + ' Kühlgeräte, ' + n.areas + ' Bereiche, ' + n.tasks + ' Aufgaben');
+    core.note(getState(), 'System', 'Testdaten aus der Zentrale: ' + p + ' Produkte, ' + n.fridges + ' Kühlgeräte, ' + n.areas + ' Bereiche, ' + n.tasks + ' Aufgaben');
     saveSite();
   }
 
@@ -160,9 +171,28 @@
     return me;
   }
   // Edited in the Zentrale (web) only.
-  const BLOCKED = ['/api/admin/product', '/api/admin/settings', '/api/admin/test-data'];
+  const BLOCKED = ['/api/admin/settings', '/api/admin/test-data'];
   function blocked(path) {
-    if (BLOCKED.includes(path)) throw new ApiError(403, 'Produkte und Einstellungen werden in der Zentrale (Web) gepflegt.');
+    if (BLOCKED.includes(path)) throw new ApiError(403, 'Einstellungen werden in der Zentrale (Web) gepflegt.');
+  }
+
+  // Template products this restaurant does not have yet (same ID or same name). Its own stay untouched.
+  function templateMissing() {
+    const ids = new Set(site.products.map(p => p.id));
+    const names = new Set(site.products.map(p => p.name.toLowerCase()));
+    return ((central && central.products) || []).filter(p => p.active && !ids.has(p.id) && !names.has(p.name.toLowerCase()));
+  }
+  function loadTemplate(body, me) {
+    if (me.role !== 'owner' && !(me.perms || []).includes('products')) throw new ApiError(403, 'Dafür fehlt die Berechtigung.');
+    const missing = templateMissing();
+    if (!body.apply) return { missing: missing.map(p => ({ id: p.id, name: p.name, group: p.group })) };
+    const want = Array.isArray(body.ids) ? new Set(body.ids.map(String)) : null;
+    const added = missing.filter(p => !want || want.has(p.id)).map(clone);
+    if (!added.length) throw new ApiError(409, 'Keine neuen Produkte in der Vorlage.');
+    site.products.push(...added);
+    core.note(getState(), me.name, 'Aus der Vorlage übernommen: ' + added.map(p => p.name).join(', '));
+    saveSite();
+    return { added: added.length, state: core.publicState(me) };
   }
 
   async function handle(method, url, body, token) {
@@ -171,6 +201,7 @@
     if (path === '/api/health') return { ok: true, build: 'local' };
     if (path.startsWith('/api/setup')) return setup(method, path);
     if (!ready()) throw new ApiError(409, 'Das Tablet ist noch nicht eingerichtet.');
+    ensureProducts();
     applyReset();
     applyTestData();
 
@@ -186,6 +217,7 @@
     if (!me) throw new ApiError(401, 'Bitte neu anmelden.');
     refreshAccess(me);
     blocked(path);
+    if (path === '/api/admin/products/template' && method === 'POST') return loadTemplate(body || {}, me);
     return core.route(method, path, params, body || {}, me);
   }
 

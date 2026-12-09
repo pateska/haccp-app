@@ -169,6 +169,11 @@ async function req(url, body, token, ip) {
   // Report and downloads.
   r = await req('/api/z/report?siteId=' + klu.id + '&from=2020-01-01&to=2030-01-01', undefined, M);
   ok(r.status === 200 && r.data.summary.labels === 1 && r.data.site.code === 'MST' && r.data.mode === 'test', 'report from the latest copy');
+  ok(r.data.products.length === S.products().filter(p => p.active).length, 'report: template products while the tablet has sent none');
+  const ownList = [{ id: 'eig', name: 'Eigene Burrata', group: 'Käse', stations: ['pizza'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: true }];
+  await req('/api/device/sync', { site: Object.assign({}, site, { products: ownList }) }, D);
+  r = await req('/api/z/report?siteId=' + klu.id + '&from=2020-01-01&to=2030-01-01', undefined, M);
+  ok(r.data.products.length === 1 && r.data.products[0].name === 'Eigene Burrata' && !S.products().some(p => p.id === 'eig'), 'report: the restaurant\'s own products; the template stays');
   r = await req('/api/z/backup?siteId=' + klu.id + '&day=latest&format=labels', undefined, M);
   ok(r.status === 200 && r.data.includes('MST-A-0001'), 'labels CSV download');
   r = await req('/api/z/backup?siteId=' + klu.id + '&day=../../config', undefined, T);
@@ -182,6 +187,7 @@ async function req(url, body, token, ip) {
   r = await req('/api/z/golive', { confirm: 'ECHTBETRIEB', clearTestValues: true }, T);
   ok(r.status === 200 && S.config().mode === 'live' && S.config().resetId, 'live');
   ok(!S.products().some(p => p.source === C.TEST_SOURCE), 'test values cleared');
+  ok(C.tabletConfig(S.config(), klu.id).resetClearsTestValues === true, 'tablets are told to clear test values in their lists');
   ok(!S.loadSiteCopy(klu.id, 'latest') && fs.readdirSync(path.join(DIR, 'sites', klu.id)).some(f => f.startsWith('test-')), 'test copies moved aside');
   r = await req('/api/device/sync', { site, centralUpdatedAt: tc.updatedAt }, D);
   ok(r.status === 200 && r.data.central.config.resetId === S.config().resetId && !S.loadSiteCopy(klu.id, 'latest'), 'a tablet that has not reset yet does not become the live copy');
@@ -216,6 +222,15 @@ async function req(url, body, token, ip) {
   ok(r.status === 200 && r.data.includes('zentrale-app.js?v='), 'web page');
   r = await req('/report.js');
   ok(r.status === 200 && r.data.includes('HaccpReport'), 'shared report.js');
+  r = await req('/download');
+  ok(r.status === 200 && /App herunterladen|Noch keine App/.test(r.data), 'download page, without login');
+  r = await req('/download/version.json');
+  if (r.status === 200) {
+    const apk = await fetch(base + '/download/' + r.data.file);
+    ok(apk.status === 200 && apk.headers.get('content-type') === 'application/vnd.android.package-archive', 'APK served');
+  }
+  r = await req('/download/..%2F..%2Fzentrale.js');
+  ok(r.status === 404, 'only the published APK is served');
   r = await req('/../data-zentrale/config.json');
   ok(r.status !== 200 || !String(r.data).includes('"users"'), 'data folder not served');
 

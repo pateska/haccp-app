@@ -90,7 +90,7 @@
       return;
     }
     const pages = [
-      ['produkte', 'Produkte', true],
+      ['produkte', 'Produktvorlage', true],
       ['standorte', 'Standorte & Tablets', isOwner()],
       ['zugaenge', 'Zugänge', isOwner()],
       ['schulungen', 'Schulungen', isOwner()],
@@ -174,7 +174,7 @@
     const incomplete = all.filter(p => missing(p).length).length;
     const tests = all.filter(isTest).length;
     const rows = (app.newProducts || []).map(productRow).join('') + list.map(productRow).join('');
-    return '<div class="head"><h1>Produkte</h1><span class="tag">' + all.length + ' aktiv</span>'
+    return '<div class="head"><h1>Produktvorlage</h1><span class="tag">' + all.length + ' aktiv</span>'
       + (incomplete ? '<span class="tag bad">' + incomplete + ' unvollständig</span>' : '<span class="tag good">alle vollständig</span>')
       + (tests ? '<span class="tag warn">' + tests + ' mit Testwerten</span>' : '') + '<span class="grow"></span>'
       + '<button class="btn" data-a="exportCsv">CSV exportieren</button>'
@@ -185,7 +185,8 @@
       + '<label><input type="checkbox" data-f="test"' + (f.test ? ' checked' : '') + '>nur Testwerte</label>'
       + '<label><input type="checkbox" data-f="inactive"' + (f.inactive ? ' checked' : '') + '>inaktive zeigen</label></span>'
       + '<span class="grow"></span><span class="legend"><span class="l-miss">fehlt</span><span class="l-test">Testwert</span><span class="l-dirty">nicht gespeichert</span></span></div>'
-      + (can('products') ? '<p class="hint">Direkt in der Tabelle bearbeiten. Gespeichert wird beim Verlassen der Zeile oder mit Enter. Haltbarkeit als „3 d“ (Tage) oder „24 h“ (Stunden).</p>' : '<p class="hint">Nur lesen: Produkte bearbeiten darf die Zentrale.</p>')
+      + '<p class="hint">Die Vorlage für alle Standorte. Ein neu gekoppeltes Tablet übernimmt sie beim ersten Start; danach pflegt jeder Standort seine eigene Liste auf dem Tablet (andere Marken, andere Haltbarkeit). Neue Produkte aus der Vorlage holt das Tablet unter Admin → Produkte → „Aus Vorlage laden“.</p>'
+      + (can('products') ? '<p class="hint">Direkt in der Tabelle bearbeiten. Gespeichert wird beim Verlassen der Zeile oder mit Enter. Haltbarkeit als „3 d“ (Tage) oder „24 h“ (Stunden).</p>' : '<p class="hint">Nur lesen: die Vorlage bearbeiten darf die Zentrale.</p>')
       + '<div class="card flush"><div class="ptable-wrap"><table class="ptable"><thead><tr><th>Name</th><th>Kategorie</th><th>Stationen</th><th>Lagerung</th><th>Quelle</th>'
       + L.states.map(k => '<th title="' + STATE_TIP[k] + '">' + STATE_TEXT[k] + '</th>').join('') + '<th>Allergene</th><th title="Allergene geprüft">geprüft</th><th>aktiv</th><th></th></tr></thead>'
       + '<tbody>' + (rows || '<tr><td colspan="14" class="empty">Keine Produkte für diesen Filter.</td></tr>') + '</tbody></table></div></div>';
@@ -296,7 +297,8 @@
       + '<div class="field"><label for="s-pin">' + (d.id ? 'Neue Notfall-PIN (leer = unverändert)' : 'Notfall-PIN (6–12 Ziffern)') + '</label><input id="s-pin" name="pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12"' + (d.id ? '' : ' required') + '></div>'
       + (d.id ? '<span class="checks"><label><input type="checkbox" name="active"' + (d.active ? ' checked' : '') + '>aktiv</label></span>' : '')
       + '<div class="row"><button class="btn primary">Speichern</button>' + (d.id ? '<button type="button" class="btn" data-a="newSite">Abbrechen</button>' : '') + '</div></form>'
-      + '<div class="card stack"><h2>So wird ein Tablet gekoppelt</h2><p class="hint">1. „Tablet koppeln“ beim Standort drücken. Der Code gilt 30 Minuten und nur einmal.<br>2. Auf dem Tablet die HACCP-App öffnen und den Code eingeben.<br>3. Das Tablet holt Produkte und Einstellungen und sendet seine Einträge ab jetzt hierher, auch wenn es zwischendurch offline war.</p>'
+      + '<div class="card stack"><h2>So wird ein Tablet gekoppelt</h2><p class="hint">1. „Tablet koppeln“ beim Standort drücken. Der Code gilt 30 Minuten und nur einmal.<br>2. Auf dem Tablet die HACCP-App öffnen und den Code eingeben.<br>3. Das Tablet holt Einstellungen und die Produktvorlage und sendet seine Einträge ab jetzt hierher, auch wenn es zwischendurch offline war.</p>'
+      + '<p class="hint">Tablet-App: ' + (S().apk ? '<a href="/download" target="_blank" rel="noopener">Version ' + esc(S().apk.versionName) + ' herunterladen</a> (Adresse auf dem Tablet öffnen: ' + esc(location.origin) + '/download)' : 'noch keine Version veröffentlicht.') + '</p>'
       + '<p class="hint">Pro Standort gibt es ein Tablet. Ein neu gekoppeltes Tablet ersetzt das alte und übernimmt dessen letzten Stand.</p>'
       + (S().revoked.length ? '<h3>Zuletzt entkoppelt</h3>' + S().revoked.slice().reverse().slice(0, 6).map(x => '<p class="hint">' + esc(x.name) + ' · ' + esc(fmtFull(x.revokedAt)) + '</p>').join('') : '') + '</div></div>';
   }

@@ -68,7 +68,25 @@ const paired = (cfg, products, siteId, restore) => ({
   ok(r.data.state.me.role === 'owner' && !JSON.stringify(r.data.state).includes('"hash"'), 'owner; no hashes in the page state');
   status(await t.call('/api/admin/staff', { name: 'Anna' }, owner), 200, 'owner adds staff');
   status(await t.call('/api/admin/device', { name: 'Kühlschrank', maxC: '4' }, owner), 200, 'owner adds fridge');
-  status(await t.call('/api/admin/product', { name: 'X', group: 'Käse', stations: ['pizza'] }, owner), 403, 'products only in the Zentrale');
+  // Products: the restaurant's own list, started from the Zentrale's template.
+  status(await t.call('/api/admin/product', { name: 'X', group: 'Käse', stations: ['pizza'] }, owner), 200, 'owner adds a product on the tablet');
+  const siteList = JSON.parse(files.site).products;
+  ok(siteList.some(p => p.name === 'X') && siteList.some(p => p.id === 'moz') && siteList.length === products.length + 1, 'site list = template + own product');
+  ok(!files.central.includes('"X"'), 'the template is not changed by the tablet');
+  const moz = Object.assign({}, siteList.find(p => p.id === 'moz'), { shelf: { open: { value: 2, unit: 'd' } } });
+  status(await t.call('/api/admin/product', moz, owner), 200, 'owner changes a template product locally');
+  ok(JSON.parse(files.site).products.find(p => p.id === 'moz').shelf.open.value === 2 && products.find(p => p.id === 'moz').shelf.open.value === 3, 'local shelf life, template unchanged');
+  products.push({ id: 'bur', name: 'Burrata', group: 'Käse', stations: ['pizza'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: true });
+  products.push({ id: 'old', name: 'Alt', group: 'Käse', stations: ['pizza'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: false });
+  products.push({ id: 'x2', name: 'x', group: 'Käse', stations: ['pasta'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: true });
+  files.central = JSON.stringify({ config: C.tabletConfig(cfg, pp.id), products });
+  t.L.reload();
+  r = await t.call('/api/admin/products/template', {}, owner);
+  ok(r.data.missing.map(p => p.id).join() === 'bur', 'template: only new, active products, not same name');
+  ok(JSON.parse(files.site).products.length === products.length - 2, 'dry run changes nothing');
+  r = await t.call('/api/admin/products/template', { apply: true, ids: ['bur'] }, owner);
+  ok(r.data.added === 1 && JSON.parse(files.site).products.some(p => p.id === 'bur') && JSON.parse(files.site).products.find(p => p.id === 'moz').shelf.open.value === 2, 'template product added, own changes kept');
+  status(await t.call('/api/admin/products/template', { apply: true }, owner), 409, 'nothing more to add');
   status(await t.call('/api/admin/settings', { labelW: 50, labelH: 30 }, owner), 403, 'settings only in the Zentrale');
   status(await t.call('/api/admin/test-data', {}, owner), 403, 'test data only from the Zentrale');
   status(await t.call('/api/central/site', { name: 'X', code: 'XX' }, owner), 404, 'no Zentrale routes on the tablet');
@@ -88,6 +106,8 @@ const paired = (cfg, products, siteId, restore) => ({
   const lead = r.data.token;
   status(await t.call('/api/admin/staff', { name: 'Ben' }, lead), 200, 'manager with staff right');
   status(await t.call('/api/admin/device', { name: 'Y', maxC: '4' }, lead), 403, 'manager without fridges right');
+  status(await t.call('/api/admin/products/template', {}, lead), 403, 'template needs the products right');
+  status(await t.call('/api/admin/product', { name: 'Z', group: 'Käse', stations: ['pizza'] }, lead), 403, 'products need the products right');
   status(await t.call('/api/admin-login', { username: 'zoe', password: 'zoe-passwort-1' }), 403, 'manager of another site refused here');
 
   // New config from the Zentrale: rights taken away apply at the next action.
@@ -115,18 +135,21 @@ const paired = (cfg, products, siteId, restore) => ({
   r = await t.call('/api/staff');
   let s = JSON.parse(files.site);
   ok(s.testDataApplied === 'td1' && s.tasks.length >= 18 && s.devices.length === 1, 'test data applied: tasks added, existing fridge kept');
+  ok(s.products.find(p => p.name === 'Parmigiano').source === C.TEST_SOURCE && s.products.find(p => p.id === 'moz').shelf.open.value === 2, 'test values in the site products, real ones kept');
   await t.call('/api/staff');
   ok(JSON.parse(files.site).tasks.length === s.tasks.length, 'test data applied only once');
 
   // Going live in the Zentrale: the tablet archives, clears its records once, keeps the set-up.
   cfg.mode = 'live';
   cfg.resetId = '2026-12-06-abc123';
+  cfg.resetClearsTestValues = true;
   C.clearTestValues(products);
   setCentral();
   await t.call('/api/staff');
   s = JSON.parse(files.site);
   ok(s.labels.length === 0 && s.labelSeq === 0 && s.resetApplied === cfg.resetId, 'records cleared after going live');
   ok(s.staff.length === 2 && s.devices.length === 1 && s.tasks.length >= 18, 'set-up kept');
+  ok(!s.products.some(p => p.source === C.TEST_SOURCE) && s.products.find(p => p.id === 'moz').shelf.open.value === 2, 'test values cleared in the site products, real ones kept');
   ok(Object.keys(files).some(k => k.startsWith('archive:TEST-Archiv-') && files[k].includes('PP-A-0001')), 'archive copy made first');
   const auditLen = s.audit.length;
   await t.call('/api/staff');

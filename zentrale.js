@@ -138,6 +138,7 @@ function state(me) {
     me,
     config: pub,
     products: S.products(),
+    apk: apkInfo(),
     lists: { states: C.STATES, stations: C.STATIONS, groups: C.GROUPS, storage: C.STORAGE, sources: C.SOURCES, allergens: C.ALLERGENS, perms: C.PERMS, testSource: C.TEST_SOURCE },
     codes: isOwner(me) ? codes.map(c => ({ siteId: c.siteId, exp: new Date(c.exp).toISOString() })) : [],
     revoked: isOwner(me) ? S.devices().devices.filter(d => d.revokedAt).slice(-20).map(publicDevice) : [],
@@ -212,19 +213,22 @@ function goLive(body, me) {
   cfg.liveSince = new Date().toISOString();
   cfg.liveBy = me.username;
   cfg.resetId = resetId;
+  // The tablets clear the test values in their own product lists too.
+  cfg.resetClearsTestValues = !!body.clearTestValues;
   if (body.clearTestValues) C.clearTestValues(S.products());
   S.saveCentral();
   S.note(me.name, 'Echtbetrieb gestartet (' + resetId + ')' + (body.clearTestValues ? ', Test-Haltbarkeiten gelöscht' : '') + ', ' + moved + ' Test-Sicherungen archiviert');
 }
 
-// A restaurant's copy as core sees it: the records plus the Zentrale's products and settings.
+// A restaurant's copy as core sees it: the records plus the Zentrale's settings. The products are the
+// restaurant's own list; a tablet that has not sent one yet still uses the template.
 function siteState(siteId, day) {
   const cfg = S.config();
   const info = cfg.sites.find(x => x.id === siteId);
   const copy = S.loadSiteCopy(siteId, day || 'latest');
   if (!copy) throw new ApiError(404, 'Für diesen Standort gibt es noch keine Daten.');
   return Object.assign({ staff: [], devices: [], areas: [], tasks: [], cleanings: [], labels: [], temps: [], audit: [], quickHidden: [] }, copy, {
-    products: S.products(), settings: cfg.settings, site: { id: info.id, name: info.name, code: info.code }, mode: cfg.mode,
+    products: Array.isArray(copy.products) ? copy.products : S.products(), settings: cfg.settings, site: { id: info.id, name: info.name, code: info.code }, mode: cfg.mode,
     trainingDefs: cfg.trainings || []
   });
 }
@@ -460,6 +464,40 @@ async function deviceApi(req, res, url) {
   throw new ApiError(404, 'Nicht gefunden.');
 }
 
+// --- Tablet app download (android/release.sh publishes here) ---------------------------
+// Public, like any app store link: the APK holds no secrets, only the Zentrale's address.
+const DOWNLOAD = path.join(__dirname, 'public', 'download');
+function apkInfo() {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(DOWNLOAD, 'version.json'), 'utf8'));
+    return /^HACCP-[\w.-]+\.apk$/.test(v.file) && fs.existsSync(path.join(DOWNLOAD, v.file)) ? v : null;
+  } catch (e) { return null; }
+}
+function serveDownload(res, url) {
+  const v = apkInfo();
+  if (url === '/download/version.json') return v ? json(res, 200, v) : json(res, 404, { error: 'Keine App veröffentlicht.' });
+  if (url === '/download' || url === '/download/') {
+    const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const body = v
+      ? '<p>Version <b>' + esc(v.versionName) + '</b> (' + esc(v.versionCode) + '), ' + (v.size / 1048576).toFixed(1) + ' MB, erstellt ' + esc(new Date(v.builtAt).toLocaleString('de-AT', { timeZone: 'Europe/Vienna' })) + '</p>'
+        + '<p><a class="btn" href="/download/' + esc(v.file) + '">App herunterladen</a></p>'
+        + '<p class="hint">Auf dem Tablet öffnen und installieren. Bei einer neuen Version einfach darüber installieren: Einträge und Kopplung bleiben erhalten.</p>'
+        + '<p class="hint">SHA-256: <code>' + esc(v.sha256) + '</code></p>'
+      : '<p>Noch keine App veröffentlicht.</p>';
+    const html = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HACCP-App herunterladen</title>'
+      + '<style>body{font:17px/1.5 system-ui,sans-serif;max-width:560px;margin:48px auto;padding:0 20px;color:#1c1c1c}.btn{display:inline-block;background:#1c1c1c;color:#fff;padding:14px 22px;border-radius:10px;text-decoration:none;font-weight:600}.hint{color:#666;font-size:14px}code{word-break:break-all}</style>'
+      + '</head><body><h1>HACCP-App für das Tablet</h1>' + body + '</body></html>';
+    return send(res, 200, html, MIME['.html']);
+  }
+  if (v && url === '/download/' + v.file) {
+    return fs.readFile(path.join(DOWNLOAD, v.file), (err, buf) => {
+      if (err) return json(res, 404, { error: 'not found' });
+      send(res, 200, buf, 'application/vnd.android.package-archive', { 'content-disposition': 'attachment; filename="' + v.file + '"' });
+    });
+  }
+  return json(res, 404, { error: 'not found' });
+}
+
 // --- Static files -------------------------------------------------------------------
 function buildId() {
   return ['public-zentrale/index.html', 'public-zentrale/zentrale-app.js', 'public-zentrale/zentrale.css', 'core.js', 'public/report.js']
@@ -493,6 +531,7 @@ const server = http.createServer(async (req, res) => {
     if (url.startsWith('/api/device/')) return await deviceApi(req, res, url);
     if (url.startsWith('/api/')) throw new ApiError(404, 'Nicht gefunden.');
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'method' });
+    if (url === '/download' || url.startsWith('/download/')) return serveDownload(res, url);
     return serveStatic(res, url);
   } catch (e) {
     if (e instanceof ApiError) return json(res, e.status, { error: e.message });

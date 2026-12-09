@@ -968,7 +968,7 @@
     const site = cfg.sites.find(x => x.id === siteId);
     return {
       version: cfg.version, updatedAt: cfg.updatedAt, mode: cfg.mode, liveSince: cfg.liveSince || null, liveBy: cfg.liveBy || null,
-      resetId: cfg.resetId || null, testDataId: cfg.testDataId || null, settings: cfg.settings,
+      resetId: cfg.resetId || null, resetClearsTestValues: !!cfg.resetClearsTestValues, testDataId: cfg.testDataId || null, settings: cfg.settings,
       sites: site ? [site] : [],
       users: cfg.users.filter(u => u.role === 'owner' || (u.siteIds || []).includes(siteId)),
       trainings: cfg.trainings || []
