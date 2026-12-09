@@ -119,6 +119,8 @@ function siteSummary(site) {
   const latest = S.loadSiteCopy(site.id, 'latest');
   const dev = S.devices().devices.filter(d => d.siteId === site.id && !d.revokedAt);
   return {
+    hasTablet: dev.length > 0,
+    pendingProducts: S.pendingChanges(site.id).items.length,
     lastSyncAt: dev.reduce((t, d) => (d.lastSyncAt && d.lastSyncAt > t ? d.lastSyncAt : t), '') || null,
     dataAt: latest ? latest.updatedAt : null,
     counts: latest ? { labels: (latest.labels || []).length, temps: (latest.temps || []).length, cleanings: (latest.cleanings || []).length, staff: (latest.staff || []).filter(x => x.active).length } : null,
@@ -137,7 +139,8 @@ function state(me) {
   return {
     me,
     config: pub,
-    products: S.products(),
+    // Each restaurant's own product list, as it is or will be after its tablet's next sync.
+    productsBySite: Object.fromEntries(pub.sites.map(x => [x.id, S.siteProducts(x.id)])),
     apk: apkInfo(),
     lists: { states: C.STATES, stations: C.STATIONS, groups: C.GROUPS, storage: C.STORAGE, sources: C.SOURCES, allergens: C.ALLERGENS, perms: C.PERMS, testSource: C.TEST_SOURCE },
     codes: isOwner(me) ? codes.map(c => ({ siteId: c.siteId, exp: new Date(c.exp).toISOString() })) : [],
@@ -146,18 +149,34 @@ function state(me) {
   };
 }
 
-// The product rules are core's; here the "state" is the Zentrale's product list.
-function productCore() {
-  const st = { products: S.products(), settings: S.config().settings, audit: [] };
+// The product rules are core's; here the "state" is one restaurant's product list.
+function productCore(siteId) {
+  const st = { products: siteId ? S.siteProducts(siteId) : [], settings: S.config().settings, audit: [] };
   const core = C.createCore({ getState: () => st, save() {} });
   return { st, core };
 }
 
+// Copies the products another restaurant has to one without a tablet (a new one being set up).
+// Products it already has (same ID or name) stay as they are.
+function copyProducts(toId, fromId, me) {
+  if (S.hasTablet(toId)) throw new ApiError(409, 'Dieser Standort hat schon ein Tablet. Produkte pflegt jetzt das Tablet.');
+  if (toId === fromId) throw bad('Quelle und Ziel sind gleich.');
+  const from = requireSite(me, fromId);
+  const list = S.siteProducts(toId);
+  const ids = new Set(list.map(p => p.id));
+  const names = new Set(list.map(p => p.name.toLowerCase()));
+  const added = S.siteProducts(fromId).filter(p => !ids.has(p.id) && !names.has(p.name.toLowerCase()));
+  S.saveSiteProducts(toId, list.concat(added), me.name);
+  return { from, added: added.length };
+}
+
 function importProducts(body, me) {
+  requirePerm(me, 'products');
+  const site = requireSite(me, body.siteId);
   const rows = CSV.readProducts(body.csv);
   if (rows.length > 2000) throw bad('Höchstens 2000 Zeilen.');
   // A dry run on a copy, row by row, so every problem shows at once.
-  const products = JSON.parse(JSON.stringify(S.products()));
+  const products = S.siteProducts(site.id);
   const st = { products, settings: {}, audit: [] };
   const core = C.createCore({ getState: () => st, save() {} });
   const result = { created: [], changed: [], same: 0, errors: [] };
@@ -185,10 +204,8 @@ function importProducts(body, me) {
   if (body.apply) {
     if (result.errors.length) throw bad('Die Datei hat noch Fehler. Nichts wurde übernommen.');
     if (!result.created.length && !result.changed.length) return result;
-    const live = S.products();
-    live.splice(0, live.length, ...products);
-    S.saveCentral();
-    S.note(me.name, 'Produkte importiert: ' + result.created.length + ' neu, ' + result.changed.length + ' geändert');
+    S.saveSiteProducts(site.id, products, me.name);
+    S.note(me.name, 'Produkte importiert (' + site.code + '): ' + result.created.length + ' neu, ' + result.changed.length + ' geändert');
     result.applied = true;
   }
   return result;
@@ -208,27 +225,34 @@ function goLive(body, me) {
   if (String(body.confirm || '').trim() !== 'ECHTBETRIEB') throw bad('Zur Bestätigung bitte genau „ECHTBETRIEB“ eingeben.');
   const resetId = S.today() + '-' + C.randomId().slice(0, 6);
   let moved = 0;
-  cfg.sites.forEach(s => { moved += S.archiveTestCopies(s.id, resetId); });
+  cfg.sites.forEach(s => {
+    // A restaurant without a tablet keeps its prepared product list; tablets keep theirs themselves.
+    const keep = S.hasTablet(s.id) ? null : S.siteProducts(s.id);
+    moved += S.archiveTestCopies(s.id, resetId);
+    if (keep && keep.length) {
+      if (body.clearTestValues) C.clearTestValues(keep);
+      S.saveSiteCopy(s.id, Object.assign(S.emptySiteCopy(s.id), { products: keep, resetApplied: resetId }));
+    }
+  });
   cfg.mode = 'live';
   cfg.liveSince = new Date().toISOString();
   cfg.liveBy = me.username;
   cfg.resetId = resetId;
   // The tablets clear the test values in their own product lists too.
   cfg.resetClearsTestValues = !!body.clearTestValues;
-  if (body.clearTestValues) C.clearTestValues(S.products());
   S.saveCentral();
   S.note(me.name, 'Echtbetrieb gestartet (' + resetId + ')' + (body.clearTestValues ? ', Test-Haltbarkeiten gelöscht' : '') + ', ' + moved + ' Test-Sicherungen archiviert');
 }
 
 // A restaurant's copy as core sees it: the records plus the Zentrale's settings. The products are the
-// restaurant's own list; a tablet that has not sent one yet still uses the template.
+// restaurant's own list as its tablet last sent it.
 function siteState(siteId, day) {
   const cfg = S.config();
   const info = cfg.sites.find(x => x.id === siteId);
   const copy = S.loadSiteCopy(siteId, day || 'latest');
   if (!copy) throw new ApiError(404, 'Für diesen Standort gibt es noch keine Daten.');
   return Object.assign({ staff: [], devices: [], areas: [], tasks: [], cleanings: [], labels: [], temps: [], audit: [], quickHidden: [] }, copy, {
-    products: Array.isArray(copy.products) ? copy.products : S.products(), settings: cfg.settings, site: { id: info.id, name: info.name, code: info.code }, mode: cfg.mode,
+    products: Array.isArray(copy.products) ? copy.products : [], settings: cfg.settings, site: { id: info.id, name: info.name, code: info.code }, mode: cfg.mode,
     trainingDefs: cfg.trainings || []
   });
 }
@@ -258,7 +282,8 @@ async function webApi(req, res, url, params) {
 
   // Downloads: CSV and JSON, read-only.
   if (url === '/api/z/products.csv' && req.method === 'GET') {
-    return send(res, 200, CSV.productsCsv(S.products()), 'text/csv; charset=utf-8', { 'content-disposition': 'attachment; filename="produkte-' + S.today() + '.csv"' });
+    const site = requireSite(me, params.get('siteId'));
+    return send(res, 200, CSV.productsCsv(S.siteProducts(site.id)), 'text/csv; charset=utf-8', { 'content-disposition': 'attachment; filename="produkte-' + site.code + '-' + S.today() + '.csv"' });
   }
   if (url === '/api/z/backups' && req.method === 'GET') {
     requirePerm(me, 'reports');
@@ -305,25 +330,26 @@ async function webApi(req, res, url, params) {
   }
   if (url === '/api/z/product') {
     requirePerm(me, 'products');
-    const { st, core } = productCore();
+    const site = requireSite(me, b.siteId);
+    const { st, core } = productCore(site.id);
     const p = core.saveProduct(st, b, me);
-    S.saveCentral();
-    S.note(me.name, 'Produkt gespeichert: ' + p.name + (p.active ? '' : ' (inaktiv)'));
+    S.saveSiteProducts(site.id, st.products, me.name);
+    S.note(me.name, 'Produkt gespeichert (' + site.code + '): ' + p.name + (p.active ? '' : ' (inaktiv)'));
     return json(res, 200, { product: p, state: state(me) });
   }
   if (url === '/api/z/product/delete') {
     // Labels keep their own copy of name, shelf life and allergens, so old labels and reports stay complete.
     requirePerm(me, 'products');
-    const list = S.products();
+    const site = requireSite(me, b.siteId);
+    const list = S.siteProducts(site.id);
     const i = list.findIndex(p => p.id === String(b.id || ''));
     if (i < 0) throw new ApiError(404, 'Produkt nicht gefunden.');
     const [gone] = list.splice(i, 1);
-    S.saveCentral();
-    S.note(me.name, 'Produkt gelöscht: ' + JSON.stringify(gone));
+    S.saveSiteProducts(site.id, list, me.name);
+    S.note(me.name, 'Produkt gelöscht (' + site.code + '): ' + JSON.stringify(gone));
     return json(res, 200, { state: state(me) });
   }
   if (url === '/api/z/products/import') {
-    requirePerm(me, 'products');
     const result = importProducts(b, me);
     return json(res, 200, { result, state: result.applied ? state(me) : undefined });
   }
@@ -353,10 +379,15 @@ async function webApi(req, res, url, params) {
     return done();
   }
   if (url === '/api/z/site') {
+    if (b.copyFrom && b.id && S.hasTablet(b.id)) throw new ApiError(409, 'Dieser Standort hat schon ein Tablet. Produkte pflegt jetzt das Tablet.');
+    if (b.copyFrom) requireSite(me, b.copyFrom);
     const s = await C.saveSite(cfg, b);
     S.saveCentral();
     S.note(me.name, 'Standort gespeichert: ' + s.name + ' (' + s.code + ')' + (s.active ? '' : ' (inaktiv)') + (b.pin ? ', neue Notfall-PIN' : ''));
-    return done();
+    if (!b.copyFrom) return done();
+    const r = copyProducts(s.id, b.copyFrom, me);
+    S.note(me.name, 'Produkte übernommen von ' + r.from.name + ' nach ' + s.name + ': ' + r.added);
+    return json(res, 200, { copied: r.added, siteId: s.id, state: state(me) });
   }
   if (url === '/api/z/user') {
     const x = await C.saveUser(cfg, b);
@@ -392,10 +423,16 @@ async function webApi(req, res, url, params) {
   }
   if (url === '/api/z/test-data') {
     if (cfg.mode !== 'test') throw bad('Testdaten nur im Testbetrieb.');
-    const n = C.fillTestProducts(S.products());
-    cfg.testDataId = C.randomId(); // tablets add fridges and a cleaning plan when they see a new one
+    // Restaurants without a tablet get the placeholders in their prepared list; tablets fill their own.
+    let n = 0;
+    cfg.sites.filter(x => !S.hasTablet(x.id)).forEach(x => {
+      const list = S.siteProducts(x.id);
+      const k = C.fillTestProducts(list);
+      if (k) { S.saveSiteProducts(x.id, list, me.name); n += k; }
+    });
+    cfg.testDataId = C.randomId(); // tablets add test values, fridges and a cleaning plan when they see a new one
     S.saveCentral();
-    S.note(me.name, 'Testdaten geladen: ' + n + ' Produkte; Kühlgeräte und Reinigungsplan folgen auf den Tablets');
+    S.note(me.name, 'Testdaten geladen: ' + n + ' Produkte ohne Tablet; Produkte, Kühlgeräte und Reinigungsplan folgen auf den Tablets');
     return json(res, 200, { products: n, state: state(me) });
   }
   if (url === '/api/z/golive') {
@@ -406,8 +443,10 @@ async function webApi(req, res, url, params) {
 }
 
 // --- Tablet API -------------------------------------------------------------------
+// What a tablet fetches: its part of the config and the product edits made for it in the web.
 function centralFor(siteId) {
-  return { config: C.tabletConfig(S.config(), siteId), products: S.products() };
+  const ch = S.pendingChanges(siteId);
+  return { config: C.tabletConfig(S.config(), siteId), products: [], productChanges: ch.items };
 }
 function readDevice(req) {
   const token = bearer(req);
@@ -440,7 +479,10 @@ async function deviceApi(req, res, url) {
     d.devices.push(dev);
     S.saveDevices();
     S.note('System', 'Tablet gekoppelt: ' + dev.name + ' für ' + site.name);
-    return json(res, 200, { token, siteId: site.id, central: centralFor(site.id), site: S.loadSiteCopy(site.id, 'latest') });
+    // The last copy, with the web's waiting product edits already in it.
+    const copy = S.loadSiteCopy(site.id, 'latest');
+    if (copy) { copy.products = S.siteProducts(site.id); copy.productChangeSeq = S.pendingChanges(site.id).seq; }
+    return json(res, 200, { token, siteId: site.id, central: centralFor(site.id), site: copy });
   }
   if (url === '/api/device/sync') {
     const dev = readDevice(req);
@@ -452,13 +494,17 @@ async function deviceApi(req, res, url) {
       if (site.siteId !== dev.siteId || !Array.isArray(site.labels)) throw bad('Die Daten gehören nicht zu diesem Standort.');
       // A tablet that has not cleared its test records yet must not overwrite the live copy.
       if (cfg.resetId && site.resetApplied !== cfg.resetId) S.saveTestLeftover(dev.siteId, cfg.resetId, site);
-      else S.saveSiteCopy(dev.siteId, site);
+      else {
+        S.saveSiteCopy(dev.siteId, site);
+        S.pruneChanges(dev.siteId, site.productChangeSeq);
+      }
     }
     dev.lastSyncAt = new Date().toISOString();
     dev.lastIp = clientIp(req);
     if (b.app) dev.app = String(b.app).slice(0, 40);
     S.saveDevices();
-    const fresh = b.centralUpdatedAt !== cfg.updatedAt;
+    // Web edits for the products count as new as long as the tablet has not confirmed them.
+    const fresh = b.centralUpdatedAt !== cfg.updatedAt || S.pendingChanges(dev.siteId).items.length > 0;
     return json(res, 200, { ok: true, at: dev.lastSyncAt, central: fresh ? centralFor(dev.siteId) : null });
   }
   throw new ApiError(404, 'Nicht gefunden.');

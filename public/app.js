@@ -600,7 +600,7 @@ function viewLogin() {
     + (LOCAL ? '<button class="icon-btn corner-gear" data-a="openAdmin" aria-label="Verwaltung" title="Verwaltung">' + ICON.gear + '</button>' : '')
     + '<div><p class="place">' + esc([app.brand, app.site && app.site.name].filter(Boolean).join(' · ')) + '</p><h1>HACCP-Etiketten</h1></div>'
     + '<div><p class="big-time" data-time>' + esc(fmtTime(now())) + '</p><p class="big-date" data-date>' + esc(fmtDateLong(now())) + '</p></div></div>'
-    + '<div class="login-main">' + boardHtml() + '<h2 class="title">Wer bereitet vor?</h2>'
+    + '<div class="login-main">' + updateBannerHtml() + boardHtml() + '<h2 class="title">Wer bereitet vor?</h2>'
     + (app.loginError ? '<div class="notice err">' + esc(app.loginError) + ' <button class="btn" data-a="retryStaff">Erneut versuchen</button></div>' : '')
     + (staff && !staff.length && !app.loginError ? '<div class="notice">Noch keine Namen. Die Leitung legt sie unter „Verwaltung“ → Personal an.</div>' : '')
     + '<div class="people">' + (staff || []).map(p => '<button class="person" data-a="login" data-id="' + esc(p.id) + '"><span class="avatar">' + initial(p.name) + '</span>' + esc(p.name) + '</button>').join('') + '</div>'
@@ -1298,11 +1298,12 @@ Object.assign(EN, {
   'Ungültiges Foto.': 'Invalid photo.', 'PIN falsch.': 'Wrong PIN.', 'Zu viele Versuche. Bitte in 5 Minuten erneut.': 'Too many attempts. Please try again in 5 minutes.',
   'Benutzername oder Passwort falsch, oder kein Zugang zu diesem Standort.': 'Wrong username or password, or no access to this site.',
   'Der Zugang wurde entzogen.': 'The access was withdrawn.', 'Einstellungen werden in der Zentrale (Web) gepflegt.': 'Settings are managed in the head office (web).',
-  'Aus Vorlage laden': 'Load from template', 'Produkte aus der Vorlage': 'Products from the template', 'Übernehmen': 'Add',
-  'Die Vorlage der Zentrale hat keine Produkte, die hier fehlen.': 'The head office template has no products that are missing here.',
-  'Diese Produkte stehen in der Vorlage der Zentrale, aber noch nicht in der Liste dieses Standorts. Vorhandene Produkte bleiben unverändert; Haltbarkeit und Allergene danach hier prüfen, da die Marken je Standort abweichen können.': 'These products are in the head office template but not yet in this site\'s list. Existing products stay unchanged; check shelf life and allergens here afterwards, as brands can differ per site.',
-  'Alle auswählen': 'Select all', 'Produkte übernommen.': 'products added.',
-  'Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße, Zugänge und die Produktvorlage kommen stündlich aus der Zentrale. Die Produkte pflegt jeder Standort selbst.': 'After every change the tablet sends within about 2 minutes, without internet as soon as it is back. Label size, accesses and the product template come from the head office every hour. Each site keeps its own products.',
+  'Update verfügbar': 'Update available', 'Version': 'Version', 'installiert': 'installed', 'Jetzt aktualisieren': 'Update now', 'Wird geladen …': 'Downloading …',
+  'Nach der Installation schließt sich die App. Danach einfach wieder öffnen. Einträge und Kopplung bleiben erhalten.': 'The app closes after installing. Just open it again. Records and pairing stay.',
+  'Update fehlgeschlagen.': 'Update failed.', 'Bitte „Apps aus dieser Quelle zulassen“ einschalten, zurückkehren und erneut „Jetzt aktualisieren“ drücken.': 'Please allow apps from this source, come back and press "Update now" again.',
+  'App-Version': 'App version', 'Installiert': 'Installed', 'In der Zentrale': 'In the head office', 'Zuletzt geprüft': 'Last checked', 'Nach Updates suchen': 'Check for updates',
+  'Installieren': 'Install', 'Update verfügbar.': 'Update available.', 'Die App ist aktuell.': 'The app is up to date.',
+  'Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße und Zugänge kommen stündlich aus der Zentrale, ebenso Produktänderungen, die dort für diesen Standort gemacht wurden.': 'After every change the tablet sends within about 2 minutes, without internet as soon as it is back. Label size and accesses come from the head office every hour, as do product changes made there for this site.',
   'Aufgabe nicht gefunden.': 'Task not found.', 'Kein Foto vorhanden.': 'No photo yet.', 'Etikett nicht gefunden.': 'Label not found.',
   'Dieses Etikett ist schon abgeschlossen.': 'This label is already closed.', 'Das Tablet ist noch nicht eingerichtet.': 'The tablet is not set up yet.'
 });
@@ -1403,7 +1404,7 @@ const ADMIN_TABS = [
   { id: 'printer', text: 'Drucker', show: () => NATIVE_PRINTER && can('fridges'), view: () => viewAdminPrinter() },
   { id: 'label', text: 'Etikett', show: () => isOwner() || (LOCAL && isAdmin()), view: () => viewAdminLabel() }
 ];
-// Each restaurant keeps its own products (brands and shelf lives differ); the Zentrale's list is the template.
+// Each restaurant keeps its own products (brands and shelf lives differ); the Zentrale can edit them too.
 const canProducts = () => can('products');
 const PERM_TEXT = { staff: 'Personal', fridges: 'Kühlgeräte', cleaning: 'Reinigung', quick: 'Freie Etiketten', products: 'Produkte bearbeiten', reports: 'Berichte' };
 function adminFrame(tab, body) {
@@ -1452,7 +1453,31 @@ async function pairTablet(code) {
   window.HaccpLocal.reload();
   return true;
 }
+// --- App updates from the Zentrale (Android shell only) ------------------------------
+const UPDATE = !!(window.HaccpNative && typeof window.HaccpNative.updateStatus === 'function');
+function updateStatus() {
+  if (!UPDATE) return null;
+  try { return JSON.parse(window.HaccpNative.updateStatus()); } catch (e) { return null; }
+}
+// On the name screen for everyone; the system installer asks before anything is replaced.
+function updateBannerHtml() {
+  const u = updateStatus();
+  if (!u || !u.available) return '';
+  return '<div class="notice update-banner"><p><strong>' + tx('Update verfügbar') + ':</strong> ' + tx('Version') + ' ' + esc(u.versionName) + ' (' + tx('installiert') + ': ' + esc(u.current) + ')'
+    + '<br><span class="sub">' + tx('Nach der Installation schließt sich die App. Danach einfach wieder öffnen. Einträge und Kopplung bleiben erhalten.') + '</span></p>'
+    + '<button class="btn primary" data-a="updateInstall"' + (app.updating ? ' disabled' : '') + '>' + tx(app.updating ? 'Wird geladen …' : 'Jetzt aktualisieren') + '</button></div>';
+}
+async function startUpdate() {
+  app.updating = true;
+  render();
+  const r = await syncCall('updateStarted', () => window.HaccpNative.updateInstall());
+  app.updating = false;
+  if (!r.ok) toast(r.error || tx('Update fehlgeschlagen.'), true);
+  else if (r.permission) toast(tx('Bitte „Apps aus dieser Quelle zulassen“ einschalten, zurückkehren und erneut „Jetzt aktualisieren“ drücken.'));
+  render();
+}
 window.HaccpShell = Object.assign(window.HaccpShell || {}, {
+  onUpdate: () => { if (!app.token || routeParts()[1] === 'backup') render(); },
   onSync: json => {
     const e = typeof json === 'string' ? JSON.parse(json) : json;
     const fn = syncWait[e.event];
@@ -1512,8 +1537,7 @@ function openProductForm(draft) {
   if (!draft.id) $('#p-name').focus();
 }
 function viewAdminProducts() {
-  return adminFrame('products', '<section class="stack tight fill" aria-label="' + tx('Produktliste') + '"><div class="search-row"><label class="sr" for="p-search">' + tx('Suchen') + '</label><input id="p-search" class="search" type="search" placeholder="' + tx('Produkt suchen') + '" value="' + esc(app.admin.q) + '">' + (canProducts() && LOCAL ? '<button class="btn" data-a="templateProducts">' + tx('Aus Vorlage laden') + '</button>' : '')
-    + (canProducts() ? '<button class="btn primary" data-a="newProduct">' + tx('+ Neu') + '</button>' : '') + '</div>'
+  return adminFrame('products', '<section class="stack tight fill" aria-label="' + tx('Produktliste') + '"><div class="search-row"><label class="sr" for="p-search">' + tx('Suchen') + '</label><input id="p-search" class="search" type="search" placeholder="' + tx('Produkt suchen') + '" value="' + esc(app.admin.q) + '">' + (canProducts() ? '<button class="btn primary" data-a="newProduct">' + tx('+ Neu') + '</button>' : '') + '</div>'
     + '<div class="card list-rows" id="product-rows">' + productRowsHtml() + '</div></section>');
 }
 function viewAdminStaff() {
@@ -1699,6 +1723,17 @@ function viewAdminPrinter() {
     + '<section class="stack tight">' + current
     + '<p class="hint">' + tx('Sunmi NT320: vorher in den Etikettenmodus schalten (Netzwerktaste gedrückt halten und Leiser drücken; eine Ansage bestätigt den Modus). Nötig ist Firmware 4.1.19 oder neuer. Die Druckerwahl gilt nur für dieses Tablet.') + '</p></section></div>');
 }
+function updateCardHtml() {
+  const u = updateStatus();
+  if (!u) return '';
+  const when = ms => (ms ? fmtFull(new Date(ms).toISOString()) : '–');
+  return '<h2>' + tx('App-Version') + '</h2><dl class="facts"><dt>' + tx('Installiert') + '</dt><dd>' + esc(u.current) + '</dd>'
+    + '<dt>' + tx('In der Zentrale') + '</dt><dd>' + esc(u.versionName || '–') + '</dd>'
+    + '<dt>' + tx('Zuletzt geprüft') + '</dt><dd>' + esc(when(u.checkedAt)) + '</dd></dl>'
+    + (u.error ? '<div class="notice err">' + esc(u.error) + '</div>' : '')
+    + '<div class="btn-row end"><button class="btn" data-a="updateCheck"' + (app.updateChecking ? ' disabled' : '') + '>' + tx('Nach Updates suchen') + '</button>'
+    + (u.available ? '<button class="btn primary" data-a="updateInstall"' + (app.updating ? ' disabled' : '') + '>' + tx('Installieren') + ' ' + esc(u.versionName) + '</button>' : '') + '</div>';
+}
 function viewAdminSync() {
   const d = syncStatus() || {};
   const when = ms => (ms ? fmtFull(new Date(ms).toISOString()) : '–');
@@ -1708,8 +1743,8 @@ function viewAdminSync() {
     + '<dl class="facts"><dt>' + tx('Zentrale') + '</dt><dd>' + esc(d.url || '–') + '</dd>'
     + '<dt>' + tx('Gekoppelt seit') + '</dt><dd>' + esc(d.paired ? when(d.pairedAt) : tx('nicht gekoppelt')) + '</dd>'
     + '<dt>' + tx('Letzter Abgleich') + '</dt><dd>' + esc(when(d.lastSync)) + '</dd></dl>'
-    + '<p class="hint">' + tx('Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße, Zugänge und die Produktvorlage kommen stündlich aus der Zentrale. Die Produkte pflegt jeder Standort selbst.') + '</p>'
-    + (d.paired ? '<div class="btn-row end"><button class="btn primary" data-a="syncNow">' + tx('Jetzt abgleichen') + '</button></div>' : '') + '</div>'
+    + '<p class="hint">' + tx('Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße und Zugänge kommen stündlich aus der Zentrale, ebenso Produktänderungen, die dort für diesen Standort gemacht wurden.') + '</p>'
+    + (d.paired ? '<div class="btn-row end"><button class="btn primary" data-a="syncNow">' + tx('Jetzt abgleichen') + '</button></div>' : '') + updateCardHtml() + '</div>'
     + (d.paired ? '' : '<form class="card form" data-form="pair"><h2>' + tx('Neu koppeln') + '</h2><p class="hint">' + tx('Code aus der Zentrale beim Standort „Tablet koppeln“. Die Einträge auf diesem Tablet bleiben erhalten.') + '</p>'
       + '<div class="field"><label for="pair-code">' + tx('Kopplungscode') + '</label><input id="pair-code" name="code" class="pair-input" required maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX"></div>'
       + '<div class="btn-row end"><button class="btn primary">' + tx('Koppeln') + '</button></div></form>') + '</div>');
@@ -2060,17 +2095,6 @@ const actions = {
   newProduct() { openProductForm(emptyProduct()); },
   editProduct(el) { openProductForm(clone(app.state.products.find(p => p.id === el.dataset.id))); },
   cancelProduct() { app.admin.draft = null; closeModal(); },
-  async templateProducts() {
-    const res = await call('/api/admin/products/template', {});
-    if (!res) return;
-    if (!res.missing.length) { toast(tx('Die Vorlage der Zentrale hat keine Produkte, die hier fehlen.')); return; }
-    openModal('<form data-form="template"><div class="modal-scroll form"><h2>' + tx('Produkte aus der Vorlage') + ' (' + res.missing.length + ')</h2>'
-      + '<p class="hint">' + tx('Diese Produkte stehen in der Vorlage der Zentrale, aber noch nicht in der Liste dieses Standorts. Vorhandene Produkte bleiben unverändert; Haltbarkeit und Allergene danach hier prüfen, da die Marken je Standort abweichen können.') + '</p>'
-      + '<label class="check"><input type="checkbox" data-a="templateAll" checked>' + tx('Alle auswählen') + '</label>'
-      + res.missing.map(p => '<label class="check"><input type="checkbox" name="tpl" value="' + esc(p.id) + '" checked>' + esc(p.name) + ' <span class="sub">· ' + esc(p.group) + '</span></label>').join('')
-      + '</div><div class="modal-foot btn-row end"><button type="button" class="btn" data-a="cancelProduct">' + tx('Abbrechen') + '</button><button class="btn primary">' + tx('Übernehmen') + '</button></div></form>', 'wide');
-  },
-  templateAll(el) { document.querySelectorAll('#modal-root input[name="tpl"]').forEach(x => { x.checked = el.checked; }); },
   toggleStation(el) {
     const d = app.admin.draft;
     const on = !d.stations.includes(el.dataset.s);
@@ -2107,6 +2131,15 @@ const actions = {
   printDevice() {
     const d = app.admin.draft;
     printHtml(deviceLabelHtml(d), { type: 'device', device: d, qr: deviceQr(d.id) });
+  },
+  updateInstall() { startUpdate(); },
+  async updateCheck() {
+    app.updateChecking = true;
+    render();
+    const r = await syncCall('updateChecked', () => window.HaccpNative.updateCheck());
+    app.updateChecking = false;
+    toast(!r.ok ? r.error : r.available ? tx('Update verfügbar.') : tx('Die App ist aktuell.'), !r.ok);
+    render();
   },
   async syncNow() {
     toast(tx('Wird abgeglichen …'));
@@ -2189,15 +2222,6 @@ const forms = {
     app.log.selected = res.label;
     renderLogParts();
     printLabel(res.label, qty);
-  },
-  async template(f) {
-    const ids = f.getAll('tpl');
-    if (!ids.length) { closeModal(); return; }
-    const res = await call('/api/admin/products/template', { apply: true, ids });
-    if (!res) return;
-    closeModal();
-    toast(res.added + ' ' + tx('Produkte übernommen.'));
-    render();
   },
   async product() {
     readProductForm();

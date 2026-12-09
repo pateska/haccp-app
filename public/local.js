@@ -5,8 +5,9 @@
 // restaurant's part) and products, 'tablet' which restaurant this tablet belongs to, 'restore' the
 // Zentrale's last copy of the records, received when pairing. The app exchanges 'site' and
 // 'central' with the Zentrale; settings and accesses are edited there. Products belong to the
-// restaurant (site.products, sent with its records): the Zentrale's list is only the template, copied in
-// on the first start and loadable later ("Aus Vorlage laden"), since each restaurant buys its own brands.
+// restaurant (site.products, sent with its records), since each restaurant buys its own brands. A new
+// restaurant can start with another one's list, copied in the Zentrale before its tablet is paired.
+// Product edits made in the web for a paired tablet arrive as central.productChanges.
 (function () {
   const N = window.HaccpNative;
   if (!N || typeof N.loadFile !== 'function') return;
@@ -26,18 +27,32 @@
   const emptySite = siteId => ({
     version: 0, siteId, updatedAt: new Date().toISOString(),
     staff: [], devices: [], areas: [], tasks: [], cleanings: [],
-    labelSeq: 0, labels: [], temps: [], quickHidden: [], audit: []
+    labelSeq: 0, labels: [], temps: [], quickHidden: [], audit: [], products: []
   });
   const clone = v => JSON.parse(JSON.stringify(v));
-  // The restaurant's own product list; a tablet without one starts from the Zentrale's template.
+  // The restaurant's own product list; nothing is filled in by itself.
   function ensureProducts() {
     if (!site || Array.isArray(site.products)) return;
-    site.products = clone((central && central.products) || []);
-    core.note(getState(), 'System', 'Produkte aus der Vorlage der Zentrale übernommen: ' + site.products.length);
+    site.products = [];
+    saveSite();
+  }
+  // Product edits from the web, once each, in order. The later change wins: a web edit applied now
+  // replaces what was on the tablet for that product. productChangeSeq goes back with the records.
+  function applyProductChanges() {
+    const items = ((central && central.productChanges) || []).filter(x => x.seq > (site.productChangeSeq || 0)).sort((a, b) => a.seq - b.seq);
+    if (!items.length) return;
+    items.forEach(x => {
+      const id = x.product ? x.product.id : x.deletedId;
+      const i = site.products.findIndex(p => p.id === id);
+      if (x.product) { if (i >= 0) site.products[i] = clone(x.product); else site.products.push(clone(x.product)); }
+      else if (i >= 0) site.products.splice(i, 1);
+      core.note(getState(), x.by || 'Zentrale', (x.product ? 'Produkt aus der Zentrale: ' + x.product.name : 'Produkt in der Zentrale gelöscht: ' + (i >= 0 ? id : id + ' (war nicht da)')));
+      site.productChangeSeq = x.seq;
+    });
     saveSite();
   }
   const ready = () => !!(central && tablet && site && site.siteId === tablet.siteId && siteInfo());
-  const hasRecords = x => !!x && ['labels', 'temps', 'cleanings', 'staff', 'devices', 'areas'].some(k => (x[k] || []).length);
+  const hasRecords = x => !!x && ['labels', 'temps', 'cleanings', 'staff', 'devices', 'areas', 'products'].some(k => (x[k] || []).length);
 
   // After pairing: take the Zentrale's last copy when this tablet has nothing of its own for the
   // restaurant (a new or replaced tablet). A tablet moved to another restaurant archives its records first.
@@ -176,25 +191,6 @@
     if (BLOCKED.includes(path)) throw new ApiError(403, 'Einstellungen werden in der Zentrale (Web) gepflegt.');
   }
 
-  // Template products this restaurant does not have yet (same ID or same name). Its own stay untouched.
-  function templateMissing() {
-    const ids = new Set(site.products.map(p => p.id));
-    const names = new Set(site.products.map(p => p.name.toLowerCase()));
-    return ((central && central.products) || []).filter(p => p.active && !ids.has(p.id) && !names.has(p.name.toLowerCase()));
-  }
-  function loadTemplate(body, me) {
-    if (me.role !== 'owner' && !(me.perms || []).includes('products')) throw new ApiError(403, 'Dafür fehlt die Berechtigung.');
-    const missing = templateMissing();
-    if (!body.apply) return { missing: missing.map(p => ({ id: p.id, name: p.name, group: p.group })) };
-    const want = Array.isArray(body.ids) ? new Set(body.ids.map(String)) : null;
-    const added = missing.filter(p => !want || want.has(p.id)).map(clone);
-    if (!added.length) throw new ApiError(409, 'Keine neuen Produkte in der Vorlage.');
-    site.products.push(...added);
-    core.note(getState(), me.name, 'Aus der Vorlage übernommen: ' + added.map(p => p.name).join(', '));
-    saveSite();
-    return { added: added.length, state: core.publicState(me) };
-  }
-
   async function handle(method, url, body, token) {
     const path = url.split('?')[0];
     const params = new URLSearchParams(url.split('?')[1] || '');
@@ -202,6 +198,7 @@
     if (path.startsWith('/api/setup')) return setup(method, path);
     if (!ready()) throw new ApiError(409, 'Das Tablet ist noch nicht eingerichtet.');
     ensureProducts();
+    applyProductChanges();
     applyReset();
     applyTestData();
 
@@ -217,7 +214,6 @@
     if (!me) throw new ApiError(401, 'Bitte neu anmelden.');
     refreshAccess(me);
     blocked(path);
-    if (path === '/api/admin/products/template' && method === 'POST') return loadTemplate(body || {}, me);
     return core.route(method, path, params, body || {}, me);
   }
 

@@ -90,7 +90,7 @@
       return;
     }
     const pages = [
-      ['produkte', 'Produktvorlage', true],
+      ['produkte', 'Produkte', true],
       ['standorte', 'Standorte & Tablets', isOwner()],
       ['zugaenge', 'Zugänge', isOwner()],
       ['schulungen', 'Schulungen', isOwner()],
@@ -135,10 +135,18 @@
     return m;
   }
   const isTest = p => p.source === S().lists.testSource;
+  // Each restaurant has its own product list; the page shows one at a time.
+  function curSite() {
+    const ids = Object.keys(S().productsBySite || {});
+    if (!ids.includes(app.psite)) app.psite = ids[0] || '';
+    return app.psite;
+  }
+  const siteInfo = id => S().config.sites.find(x => x.id === id) || {};
+  const P = () => (S().productsBySite || {})[curSite()] || [];
   function visibleProducts() {
     const f = app.filter;
     const q = f.q.trim().toLowerCase();
-    return S().products.filter(p => (f.inactive || p.active)
+    return P().filter(p => (f.inactive || p.active)
       && (!q || p.name.toLowerCase().includes(q))
       && (!f.group || p.group === f.group)
       && (!f.missing || missing(p).length)
@@ -170,11 +178,16 @@
     const L = S().lists;
     const f = app.filter;
     const list = visibleProducts();
-    const all = S().products.filter(p => p.active);
+    const all = P().filter(p => p.active);
+    const si = siteInfo(curSite());
+    const sites = S().config.sites;
     const incomplete = all.filter(p => missing(p).length).length;
     const tests = all.filter(isTest).length;
     const rows = (app.newProducts || []).map(productRow).join('') + list.map(productRow).join('');
-    return '<div class="head"><h1>Produktvorlage</h1><span class="tag">' + all.length + ' aktiv</span>'
+    if (!sites.length) return '<div class="head"><h1>Produkte</h1></div><div class="card empty">Zuerst unter „Standorte & Tablets“ einen Standort anlegen. Jeder Standort hat seine eigene Produktliste.</div>';
+    return '<div class="head"><h1>Produkte</h1>'
+      + '<select data-a="pickSite" aria-label="Standort" class="site-pick">' + sites.map(x => '<option value="' + esc(x.id) + '"' + (x.id === curSite() ? ' selected' : '') + '>' + esc(x.name) + ' (' + esc(x.code) + ')</option>').join('') + '</select>'
+      + '<span class="tag">' + all.length + ' aktiv</span>'
       + (incomplete ? '<span class="tag bad">' + incomplete + ' unvollständig</span>' : '<span class="tag good">alle vollständig</span>')
       + (tests ? '<span class="tag warn">' + tests + ' mit Testwerten</span>' : '') + '<span class="grow"></span>'
       + '<button class="btn" data-a="exportCsv">CSV exportieren</button>'
@@ -185,8 +198,10 @@
       + '<label><input type="checkbox" data-f="test"' + (f.test ? ' checked' : '') + '>nur Testwerte</label>'
       + '<label><input type="checkbox" data-f="inactive"' + (f.inactive ? ' checked' : '') + '>inaktive zeigen</label></span>'
       + '<span class="grow"></span><span class="legend"><span class="l-miss">fehlt</span><span class="l-test">Testwert</span><span class="l-dirty">nicht gespeichert</span></span></div>'
-      + '<p class="hint">Die Vorlage für alle Standorte. Ein neu gekoppeltes Tablet übernimmt sie beim ersten Start; danach pflegt jeder Standort seine eigene Liste auf dem Tablet (andere Marken, andere Haltbarkeit). Neue Produkte aus der Vorlage holt das Tablet unter Admin → Produkte → „Aus Vorlage laden“.</p>'
-      + (can('products') ? '<p class="hint">Direkt in der Tabelle bearbeiten. Gespeichert wird beim Verlassen der Zeile oder mit Enter. Haltbarkeit als „3 d“ (Tage) oder „24 h“ (Stunden).</p>' : '<p class="hint">Nur lesen: die Vorlage bearbeiten darf die Zentrale.</p>')
+      + '<p class="hint">Jeder Standort hat seine eigene Liste (andere Marken, andere Haltbarkeit). '
+      + (si.hasTablet ? 'Dieser Standort hat ein Tablet: Änderungen hier kommen beim nächsten Abgleich dorthin (spätestens in einer Stunde)' + (si.pendingProducts ? ', <strong>' + si.pendingProducts + ' warten noch</strong>' : '') + '. Auf dem Tablet kann die Leitung sie ebenfalls ändern.'
+        : 'Noch kein Tablet: die Liste wird hier vorbereitet und beim Koppeln übernommen.') + '</p>'
+      + (can('products') ? '<p class="hint">Direkt in der Tabelle bearbeiten. Gespeichert wird beim Verlassen der Zeile oder mit Enter. Haltbarkeit als „3 d“ (Tage) oder „24 h“ (Stunden).</p>' : '<p class="hint">Nur lesen: Produkte bearbeiten darf die Zentrale oder eine Leitung mit diesem Recht.</p>')
       + '<div class="card flush"><div class="ptable-wrap"><table class="ptable"><thead><tr><th>Name</th><th>Kategorie</th><th>Stationen</th><th>Lagerung</th><th>Quelle</th>'
       + L.states.map(k => '<th title="' + STATE_TIP[k] + '">' + STATE_TEXT[k] + '</th>').join('') + '<th>Allergene</th><th title="Allergene geprüft">geprüft</th><th>aktiv</th><th></th></tr></thead>'
       + '<tbody>' + (rows || '<tr><td colspan="14" class="empty">Keine Produkte für diesen Filter.</td></tr>') + '</tbody></table></div></div>';
@@ -231,7 +246,7 @@
     try { body = rowBody(tr); } catch (e) { showRowError(tr, e.message); return; }
     saving.set(tr, true);
     try {
-      const res = await request('/api/z/product', body);
+      const res = await request('/api/z/product', Object.assign(body, { siteId: curSite() }));
       clearRowError(tr);
       tr.classList.remove('dirty');
       if (tr.dataset.new) app.newProducts = (app.newProducts || []).filter(p => String(p._new) !== tr.dataset.new);
@@ -260,7 +275,7 @@
 
   async function importCsv(file) {
     const csv = await file.text();
-    const res = await call('/api/z/products/import', { csv });
+    const res = await call('/api/z/products/import', { csv, siteId: curSite() });
     if (!res) return;
     const r = res.result;
     const list = (title, items, cls) => (items.length ? '<h3>' + title + ' (' + items.length + ')</h3><p class="' + (cls || '') + '">' + items.map(esc).join(', ') + '</p>' : '');
@@ -276,6 +291,16 @@
   }
 
   // --- Sites and tablets -------------------------------------------------------------------
+  // Products from another restaurant, for one that has no tablet yet. Nothing is copied unless chosen.
+  function copyFromHtml(d) {
+    const own = d.id ? S().config.sites.find(x => x.id === d.id) : null;
+    if (own && own.hasTablet) return '';
+    const from = S().config.sites.filter(x => x.id !== d.id && ((S().productsBySite || {})[x.id] || []).length);
+    if (!from.length) return '';
+    return '<div class="field"><label for="s-copy">Produkte übernehmen von</label><select id="s-copy" name="copyFrom"><option value="">– nichts übernehmen –</option>'
+      + from.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + ' (' + (S().productsBySite[x.id] || []).length + ' Produkte)</option>').join('') + '</select>'
+      + '<p class="hint">Nur solange hier kein Tablet gekoppelt ist. Danach in „Produkte“ anpassen (Marken, Haltbarkeit). Vorhandene Produkte mit gleichem Namen bleiben unverändert.</p></div>';
+  }
   function viewSites() {
     const cfg = S().config;
     const d = app.draft && app.draft.kind === 'site' ? app.draft : { kind: 'site', id: null, name: '', code: '', active: true };
@@ -296,8 +321,9 @@
       + '<div class="field"><label for="s-code">Kürzel (steht auf jedem Etikett, z. B. W01)</label><input id="s-code" name="code" required maxlength="6" value="' + esc(d.code) + '"' + (d.id ? ' readonly' : '') + '></div>'
       + '<div class="field"><label for="s-pin">' + (d.id ? 'Neue Notfall-PIN (leer = unverändert)' : 'Notfall-PIN (6–12 Ziffern)') + '</label><input id="s-pin" name="pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12"' + (d.id ? '' : ' required') + '></div>'
       + (d.id ? '<span class="checks"><label><input type="checkbox" name="active"' + (d.active ? ' checked' : '') + '>aktiv</label></span>' : '')
+      + copyFromHtml(d)
       + '<div class="row"><button class="btn primary">Speichern</button>' + (d.id ? '<button type="button" class="btn" data-a="newSite">Abbrechen</button>' : '') + '</div></form>'
-      + '<div class="card stack"><h2>So wird ein Tablet gekoppelt</h2><p class="hint">1. „Tablet koppeln“ beim Standort drücken. Der Code gilt 30 Minuten und nur einmal.<br>2. Auf dem Tablet die HACCP-App öffnen und den Code eingeben.<br>3. Das Tablet holt Einstellungen und die Produktvorlage und sendet seine Einträge ab jetzt hierher, auch wenn es zwischendurch offline war.</p>'
+      + '<div class="card stack"><h2>So wird ein Tablet gekoppelt</h2><p class="hint">1. „Tablet koppeln“ beim Standort drücken. Der Code gilt 30 Minuten und nur einmal.<br>2. Auf dem Tablet die HACCP-App öffnen und den Code eingeben.<br>3. Das Tablet holt Einstellungen und die vorbereitete Produktliste des Standorts und sendet seine Einträge ab jetzt hierher, auch wenn es zwischendurch offline war.</p>'
       + '<p class="hint">Tablet-App: ' + (S().apk ? '<a href="/download" target="_blank" rel="noopener">Version ' + esc(S().apk.versionName) + ' herunterladen</a> (Adresse auf dem Tablet öffnen: ' + esc(location.origin) + '/download)' : 'noch keine Version veröffentlicht.') + '</p>'
       + '<p class="hint">Pro Standort gibt es ein Tablet. Ein neu gekoppeltes Tablet ersetzt das alte und übernimmt dessen letzten Stand.</p>'
       + (S().revoked.length ? '<h3>Zuletzt entkoppelt</h3>' + S().revoked.slice().reverse().slice(0, 6).map(x => '<p class="hint">' + esc(x.name) + ' · ' + esc(fmtFull(x.revokedAt)) + '</p>').join('') : '') + '</div></div>';
@@ -454,9 +480,10 @@
       const tr = $('tr[data-new="' + n + '"]');
       if (tr) { tr.classList.add('dirty'); $('input[name=name]', tr).focus(); }
     },
-    exportCsv() { download('/api/z/products.csv', 'produkte.csv'); },
+    exportCsv() { download('/api/z/products.csv?siteId=' + encodeURIComponent(curSite()), 'produkte.csv'); },
+    pickSite() {},
     async applyCsv() {
-      const res = await call('/api/z/products/import', { csv: app.pendingCsv, apply: true });
+      const res = await call('/api/z/products/import', { csv: app.pendingCsv, apply: true, siteId: curSite() });
       if (!res) return;
       closeModal();
       app.pendingCsv = null;
@@ -480,13 +507,13 @@
         render();
         return;
       }
-      const p = S().products.find(x => x.id === tr.dataset.id);
-      openModal('<h2>Produkt löschen?</h2><p>„' + esc(p.name) + '“ verschwindet aus der Liste und von allen Tablets beim nächsten Abgleich. Bereits gedruckte Etiketten und Berichte bleiben vollständig, sie haben eine eigene Kopie der Angaben.</p>'
+      const p = P().find(x => x.id === tr.dataset.id);
+      openModal('<h2>Produkt löschen?</h2><p>„' + esc(p.name) + '“ verschwindet aus der Liste dieses Standorts und von seinem Tablet beim nächsten Abgleich. Bereits gedruckte Etiketten und Berichte bleiben vollständig, sie haben eine eigene Kopie der Angaben.</p>'
         + '<p class="hint">Nur vorübergehend nicht verwendet? Dann besser „aktiv“ abwählen.</p>'
         + '<div class="btns"><button class="btn" data-a="closeModal">Abbrechen</button><button class="btn primary" data-a="deleteProductYes" data-id="' + esc(p.id) + '">Löschen</button></div>');
     },
     async deleteProductYes(el) {
-      const res = await call('/api/z/product/delete', { id: el.dataset.id });
+      const res = await call('/api/z/product/delete', { id: el.dataset.id, siteId: curSite() });
       if (res) { closeModal(); toast('Produkt gelöscht.'); render(); }
     },
     async revokeYes(el) { if (await call('/api/z/device/revoke', { id: el.dataset.id })) { closeModal(); toast('Entkoppelt.'); render(); } },
@@ -520,7 +547,7 @@
         + '<div class="btns"><button class="btn" data-a="closeModal">Abbrechen</button><button class="btn primary" data-a="goLive2">Weiter</button></div>');
     },
     goLive2() {
-      const tests = S().products.filter(isTest).length;
+      const tests = Object.values(S().productsBySite || {}).reduce((n, list) => n + list.filter(isTest).length, 0);
       openModal('<h2>Letzte Bestätigung</h2><form class="stack" data-form="goLive"><div class="field"><label for="g-confirm">Zur Bestätigung „ECHTBETRIEB“ eingeben</label><input id="g-confirm" name="confirm" autocomplete="off" required data-autofocus></div>'
         + (tests ? '<span class="checks"><label><input type="checkbox" name="clearTestValues" value="1" checked>Testwerte bei ' + tests + ' Produkten löschen (Haltbarkeit und Allergene müssen dann echt eingetragen werden)</label></span>' : '')
         + '<div class="btns"><button type="button" class="btn" data-a="closeModal">Abbrechen</button><button class="btn primary">Echtbetrieb starten</button></div></form>');
@@ -537,8 +564,8 @@
     },
     async site(f) {
       const d = app.draft && app.draft.kind === 'site' ? app.draft : {};
-      const res = await call('/api/z/site', { id: d.id || null, name: f.get('name'), code: f.get('code'), pin: f.get('pin'), active: d.id ? f.get('active') === 'on' : true });
-      if (res) { app.draft = null; toast('Gespeichert.'); render(); }
+      const res = await call('/api/z/site', { id: d.id || null, name: f.get('name'), code: f.get('code'), pin: f.get('pin'), active: d.id ? f.get('active') === 'on' : true, copyFrom: f.get('copyFrom') || null });
+      if (res) { app.draft = null; toast(res.copied !== undefined ? 'Gespeichert, ' + res.copied + ' Produkte übernommen.' : 'Gespeichert.'); render(); }
     },
     async training(f) {
       const d = app.draft && app.draft.kind === 'training' ? app.draft : {};
@@ -588,6 +615,7 @@
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.dataset.a === 'importCsv' && t.files[0]) { importCsv(t.files[0]); t.value = ''; return; }
+    if (t.dataset.a === 'pickSite') { app.psite = t.value; app.newProducts = []; render(); return; }
     if (t.dataset.a === 'repSite') { app.rep.siteId = t.value; app.rep.data = null; app.backups = null; render(); return; }
     if (t.dataset.a === 'roleChange') {
       const f = new FormData(t.form);

@@ -3,13 +3,14 @@
 // process (the owner CLI) changed them.
 //
 //   config.json             sites, accounts, settings, mode (core.emptyConfig)
-//   products.json           the product list every restaurant uses
+//   products.json           the former shared product template (2.1); no longer read, kept as archive
 //   devices.json            paired tablets and open pairing codes (hashes only)
 //   audit.json              who changed what in the Zentrale
 //   secret.key              signs the web sessions
 //   sites/<siteId>/latest.json        the restaurant's records as its tablet last sent them
 //   sites/<siteId>/<YYYY-MM-DD>.json  the last state of each day, kept KEEP_DAYS days
 //   sites/<siteId>/test-<resetId>/    the test phase's copies, moved aside when going live
+//   sites/<siteId>/product-changes.json  product edits from the web, waiting for the paired tablet
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -127,11 +128,71 @@ function archiveTestCopies(siteId, resetId) {
   }
   return n;
 }
+// --- Products: each restaurant's own list ------------------------------------------
+// The list lives in the restaurant's copy (latest.json). Without a paired tablet the web writes it
+// there directly; with one, web edits wait in product-changes.json until the tablet has applied them
+// (it sends back productChangeSeq), so the tablet stays the owner of its records.
+function emptySiteCopy(siteId) {
+  return { version: 0, siteId, updatedAt: new Date().toISOString(), staff: [], devices: [], areas: [], tasks: [], cleanings: [],
+    labelSeq: 0, labels: [], temps: [], quickHidden: [], audit: [], products: [] };
+}
+function loadChanges(siteId) {
+  try { return JSON.parse(fs.readFileSync(path.join(siteDir(siteId), 'product-changes.json'), 'utf8')); } catch (e) { return { seq: 0, items: [] }; }
+}
+function saveChanges(siteId, ch) {
+  writeAtomic(path.join(siteDir(siteId), 'product-changes.json'), JSON.stringify(ch));
+}
+// Changes the tablet has not applied yet, judged by the copy it last sent.
+function pendingChanges(siteId) {
+  const copy = loadSiteCopy(siteId, 'latest');
+  const done = (copy && copy.productChangeSeq) || 0;
+  const ch = loadChanges(siteId);
+  return { seq: ch.seq, items: ch.items.filter(x => x.seq > done) };
+}
+function applyChanges(list, items) {
+  items.forEach(x => {
+    const i = list.findIndex(p => p.id === (x.product ? x.product.id : x.deletedId));
+    if (x.product) { if (i >= 0) list[i] = x.product; else list.push(x.product); } else if (i >= 0) list.splice(i, 1);
+  });
+  return list;
+}
+// What the restaurant's list is, or will be once its tablet has the waiting changes.
+function siteProducts(siteId) {
+  const copy = loadSiteCopy(siteId, 'latest');
+  const list = JSON.parse(JSON.stringify((copy && Array.isArray(copy.products)) ? copy.products : []));
+  return applyChanges(list, pendingChanges(siteId).items);
+}
+const hasTablet = siteId => devices().devices.some(d => d.siteId === siteId && !d.revokedAt);
+// Writes a restaurant's new list: straight into its copy, or as changes for its tablet.
+function saveSiteProducts(siteId, list, by) {
+  if (hasTablet(siteId)) {
+    const before = new Map(siteProducts(siteId).map(p => [p.id, JSON.stringify(p)]));
+    const ch = loadChanges(siteId);
+    const add = x => { ch.seq += 1; ch.items.push(Object.assign({ seq: ch.seq, at: new Date().toISOString(), by }, x)); };
+    list.forEach(p => { if (before.get(p.id) !== JSON.stringify(p)) add({ product: p }); });
+    const ids = new Set(list.map(p => p.id));
+    before.forEach((v, id) => { if (!ids.has(id)) add({ deletedId: id }); });
+    saveChanges(siteId, ch);
+    return;
+  }
+  const copy = loadSiteCopy(siteId, 'latest') || emptySiteCopy(siteId);
+  copy.products = list;
+  copy.updatedAt = new Date().toISOString();
+  saveSiteCopy(siteId, copy);
+}
+// After a sync: drop the changes the tablet confirms.
+function pruneChanges(siteId, doneSeq) {
+  const ch = loadChanges(siteId);
+  const keep = ch.items.filter(x => x.seq > (doneSeq || 0));
+  if (keep.length !== ch.items.length) { ch.items = keep; saveChanges(siteId, ch); }
+}
+
 function saveTestLeftover(siteId, resetId, site) {
   writeAtomic(path.join(siteDir(siteId), 'test-' + resetId, 'late-upload.json'), JSON.stringify(site));
 }
 
 module.exports = {
   DIR, config, products, devices, audit, saveCentral, saveDevices, note, secret,
-  saveSiteCopy, loadSiteCopy, listSiteCopies, archiveTestCopies, saveTestLeftover, today
+  saveSiteCopy, loadSiteCopy, listSiteCopies, archiveTestCopies, saveTestLeftover, today,
+  emptySiteCopy, pendingChanges, siteProducts, saveSiteProducts, pruneChanges, hasTablet
 };

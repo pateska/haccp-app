@@ -29,8 +29,8 @@ android {
         applicationId = "org.haccplabels.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.1"
+        versionCode = 5
+        versionName = "2.2"
         // The Zentrale: pairing, products and settings, copies of the records.
         buildConfigField("String", "ZENTRALE_URL", "\"$zentraleUrl\"")
     }
@@ -76,6 +76,8 @@ android {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    // FileProvider: hands a downloaded update to the system installer.
+    implementation("androidx.core:core:1.15.0")
     // Sunmi's SDK for external printers (NT32x label printer over USB, network, Bluetooth).
     implementation("com.sunmi:external-printerlibrary2:1.0.16")
     // Exchange with the Zentrale in the background, also when the app is closed.

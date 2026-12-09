@@ -32,6 +32,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import org.haccplabels.app.printer.LabelPrinters
 import org.haccplabels.app.sync.Zentrale
+import org.haccplabels.app.update.Updater
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -61,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var assets: WebViewAssetLoader
     private lateinit var printers: LabelPrinters
     private lateinit var zentrale: Zentrale
+    private lateinit var updater: Updater
     private val background = Executors.newSingleThreadExecutor()
     private var pendingBluetoothSearch = false
     private var pendingCamera: PermissionRequest? = null
@@ -86,6 +88,12 @@ class MainActivity : Activity() {
             runOnUiThread { web.evaluateJavascript("window.HaccpLocal && window.HaccpLocal.reload && window.HaccpLocal.reload()", null) }
         }
         Zentrale.schedule(applicationContext)
+        updater = Updater(this)
+        Updater.onChanged = {
+            runOnUiThread { web.evaluateJavascript("window.HaccpShell && window.HaccpShell.onUpdate && window.HaccpShell.onUpdate()", null) }
+        }
+        // Also unpaired tablets look once at start; paired ones again with every exchange.
+        background.execute { runCatching { updater.check() } }
         printers = LabelPrinters(this, BuildConfig.DEBUG) { event ->
             runOnUiThread { web.evaluateJavascript("window.HaccpShell && window.HaccpShell.onPrinter && window.HaccpShell.onPrinter(${JSONObject.quote(event.toString())})", null) }
         }
@@ -137,6 +145,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         Zentrale.onCentralChanged = null
+        Updater.onChanged = null
         background.shutdown()
         printers.release()
         web.destroy()
@@ -205,7 +214,7 @@ class MainActivity : Activity() {
             event.put("ok", true)
         } catch (e: Exception) {
             val msg = when (e) {
-                is Zentrale.Refused, is Zentrale.Revoked -> e.message
+                is Zentrale.Refused, is Zentrale.Revoked, is Updater.Refused -> e.message
                 is java.io.IOException -> "Zentrale nicht erreichbar. Bitte Internet prüfen. (" + (e.message ?: e.javaClass.simpleName) + ")"
                 else -> e.message ?: e.javaClass.simpleName
             }
@@ -277,6 +286,24 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun syncNow() = zentraleJob("synced") { e -> e.put("changed", zentrale.sync()) }
+
+        // App updates from the Zentrale. Anyone may start one: the system installer asks anyway.
+        @JavascriptInterface
+        fun updateStatus(): String = updater.status().toString()
+
+        @JavascriptInterface
+        fun updateCheck() = zentraleJob("updateChecked") { e -> e.put("available", updater.check(force = true)) }
+
+        @JavascriptInterface
+        fun updateInstall() = zentraleJob("updateStarted") { e ->
+            if (!updater.canInstall()) {
+                e.put("permission", true)
+                runOnUiThread { startActivity(updater.permissionIntent()) }
+            } else {
+                val intent = updater.prepare()
+                runOnUiThread { startActivity(intent) }
+            }
+        }
 
         // Label printer. Results arrive later through HaccpShell.onPrinter.
         @JavascriptInterface

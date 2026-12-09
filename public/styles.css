@@ -538,3 +538,7 @@ tr.off { background: var(--red-tint); }
 .training-todo-row .sub { display: block; margin-top: 4px; color: var(--muted, #666); font-size: 14px; }
 .training-todo-row.alert { border-color: #c62828; background: #fdecec; }
 .training-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: #fff4d6; border: 1px solid #e8c25a; }
+
+/* App update from the Zentrale, on the name screen */
+.login-main .notice.update-banner { margin-top: 0; margin-bottom: 16px; justify-content: space-between; border-color: var(--red); background: var(--red-pale); }
+.update-banner .sub { font-size: 14px; color: var(--ink-2); }

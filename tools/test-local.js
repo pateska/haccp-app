@@ -57,7 +57,7 @@ const paired = (cfg, products, siteId, restore) => ({
   const files = paired(cfg, products, pp.id);
   t = boot(files);
   ok(t.L.ready(), 'ready after pairing');
-  ok(JSON.parse(files.site).siteId === pp.id && !files.site.includes('"products"'), 'empty site for the restaurant, no products in it');
+  ok(JSON.parse(files.site).siteId === pp.id && JSON.parse(files.site).products.length === 0, 'empty site for the restaurant, empty product list');
   ok(!files.central.includes('zoe'), 'other restaurant\'s manager not on this tablet');
 
   // Owner with the web password, offline.
@@ -68,25 +68,33 @@ const paired = (cfg, products, siteId, restore) => ({
   ok(r.data.state.me.role === 'owner' && !JSON.stringify(r.data.state).includes('"hash"'), 'owner; no hashes in the page state');
   status(await t.call('/api/admin/staff', { name: 'Anna' }, owner), 200, 'owner adds staff');
   status(await t.call('/api/admin/device', { name: 'Kühlschrank', maxC: '4' }, owner), 200, 'owner adds fridge');
-  // Products: the restaurant's own list, started from the Zentrale's template.
+  // Products: the restaurant's own list. Nothing is filled in by itself.
   status(await t.call('/api/admin/product', { name: 'X', group: 'Käse', stations: ['pizza'] }, owner), 200, 'owner adds a product on the tablet');
   const siteList = JSON.parse(files.site).products;
-  ok(siteList.some(p => p.name === 'X') && siteList.some(p => p.id === 'moz') && siteList.length === products.length + 1, 'site list = template + own product');
-  ok(!files.central.includes('"X"'), 'the template is not changed by the tablet');
-  const moz = Object.assign({}, siteList.find(p => p.id === 'moz'), { shelf: { open: { value: 2, unit: 'd' } } });
-  status(await t.call('/api/admin/product', moz, owner), 200, 'owner changes a template product locally');
-  ok(JSON.parse(files.site).products.find(p => p.id === 'moz').shelf.open.value === 2 && products.find(p => p.id === 'moz').shelf.open.value === 3, 'local shelf life, template unchanged');
-  products.push({ id: 'bur', name: 'Burrata', group: 'Käse', stations: ['pizza'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: true });
-  products.push({ id: 'old', name: 'Alt', group: 'Käse', stations: ['pizza'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: false });
-  products.push({ id: 'x2', name: 'x', group: 'Käse', stations: ['pasta'], storage: '', source: '', shelf: { open: null, thawed: null, frozen: null, made: null }, allergens: [], allergensChecked: false, active: true });
-  files.central = JSON.stringify({ config: C.tabletConfig(cfg, pp.id), products });
+  ok(siteList.length === 1 && siteList[0].name === 'X', 'the list starts empty, central products are not copied in');
+  const xId = siteList[0].id;
+  // Product edits from the web arrive with the central data, are applied once and confirmed.
+  const fromWeb = { id: 'moz', name: 'Mozzarella', group: 'Käse', stations: ['pizza'], storage: '', source: 'Eigene HACCP-Festlegung', shelf: { open: { value: 3, unit: 'd' }, thawed: null, frozen: null, made: null }, allergens: ['G'], allergensChecked: true, active: true };
+  const changes = [
+    { seq: 1, by: 'Chef', product: fromWeb },
+    { seq: 2, by: 'Chef', product: Object.assign({}, JSON.parse(files.site).products[0], { name: 'X neu' }) },
+    { seq: 3, by: 'Chef', deletedId: 'nicht-da' }
+  ];
+  files.central = JSON.stringify({ config: C.tabletConfig(cfg, pp.id), products: [], productChanges: changes });
   t.L.reload();
-  r = await t.call('/api/admin/products/template', {}, owner);
-  ok(r.data.missing.map(p => p.id).join() === 'bur', 'template: only new, active products, not same name');
-  ok(JSON.parse(files.site).products.length === products.length - 2, 'dry run changes nothing');
-  r = await t.call('/api/admin/products/template', { apply: true, ids: ['bur'] }, owner);
-  ok(r.data.added === 1 && JSON.parse(files.site).products.some(p => p.id === 'bur') && JSON.parse(files.site).products.find(p => p.id === 'moz').shelf.open.value === 2, 'template product added, own changes kept');
-  status(await t.call('/api/admin/products/template', { apply: true }, owner), 409, 'nothing more to add');
+  await t.call('/api/staff');
+  let sp = JSON.parse(files.site);
+  ok(sp.productChangeSeq === 3 && sp.products.length === 2 && sp.products.find(p => p.id === xId).name === 'X neu' && sp.products.some(p => p.id === 'moz'), 'web edits applied, confirmed with productChangeSeq');
+  ok(sp.audit.some(a => a.by === 'Chef' && a.what.includes('Produkt aus der Zentrale: Mozzarella')), 'web edits in the tablet\'s log');
+  status(await t.call('/api/admin/product', Object.assign({}, sp.products.find(p => p.id === xId), { name: 'X lokal' }), owner), 200, 'local edit after that');
+  await t.call('/api/staff');
+  ok(JSON.parse(files.site).products.find(p => p.id === xId).name === 'X lokal', 'old web edits are not applied again');
+  files.central = JSON.stringify({ config: C.tabletConfig(cfg, pp.id), products: [], productChanges: changes.concat({ seq: 4, by: 'Chef', deletedId: xId }) });
+  t.L.reload();
+  await t.call('/api/staff');
+  sp = JSON.parse(files.site);
+  ok(sp.productChangeSeq === 4 && !sp.products.some(p => p.id === xId), 'deletion from the web applied');
+  status(await t.call('/api/admin/products/template', {}, owner), 404, 'no template loading any more');
   status(await t.call('/api/admin/settings', { labelW: 50, labelH: 30 }, owner), 403, 'settings only in the Zentrale');
   status(await t.call('/api/admin/test-data', {}, owner), 403, 'test data only from the Zentrale');
   status(await t.call('/api/central/site', { name: 'X', code: 'XX' }, owner), 404, 'no Zentrale routes on the tablet');
@@ -106,12 +114,11 @@ const paired = (cfg, products, siteId, restore) => ({
   const lead = r.data.token;
   status(await t.call('/api/admin/staff', { name: 'Ben' }, lead), 200, 'manager with staff right');
   status(await t.call('/api/admin/device', { name: 'Y', maxC: '4' }, lead), 403, 'manager without fridges right');
-  status(await t.call('/api/admin/products/template', {}, lead), 403, 'template needs the products right');
   status(await t.call('/api/admin/product', { name: 'Z', group: 'Käse', stations: ['pizza'] }, lead), 403, 'products need the products right');
   status(await t.call('/api/admin-login', { username: 'zoe', password: 'zoe-passwort-1' }), 403, 'manager of another site refused here');
 
   // New config from the Zentrale: rights taken away apply at the next action.
-  const setCentral = () => { files.central = JSON.stringify({ config: C.tabletConfig(cfg, pp.id), products }); t.L.reload(); };
+  const setCentral = () => { files.central = JSON.stringify({ config: C.tabletConfig(cfg, pp.id), products: [] }); t.L.reload(); };
   cfg.users.find(u => u.username === 'lea').perms = [];
   cfg.updatedAt = new Date().toISOString();
   setCentral();
@@ -135,7 +142,7 @@ const paired = (cfg, products, siteId, restore) => ({
   r = await t.call('/api/staff');
   let s = JSON.parse(files.site);
   ok(s.testDataApplied === 'td1' && s.tasks.length >= 18 && s.devices.length === 1, 'test data applied: tasks added, existing fridge kept');
-  ok(s.products.find(p => p.name === 'Parmigiano').source === C.TEST_SOURCE && s.products.find(p => p.id === 'moz').shelf.open.value === 2, 'test values in the site products, real ones kept');
+  ok(s.products.length === 1 && s.products[0].id === 'moz' && s.products[0].source !== C.TEST_SOURCE, 'test values only where nothing is filled in; real ones kept');
   await t.call('/api/staff');
   ok(JSON.parse(files.site).tasks.length === s.tasks.length, 'test data applied only once');
 
@@ -149,7 +156,7 @@ const paired = (cfg, products, siteId, restore) => ({
   s = JSON.parse(files.site);
   ok(s.labels.length === 0 && s.labelSeq === 0 && s.resetApplied === cfg.resetId, 'records cleared after going live');
   ok(s.staff.length === 2 && s.devices.length === 1 && s.tasks.length >= 18, 'set-up kept');
-  ok(!s.products.some(p => p.source === C.TEST_SOURCE) && s.products.find(p => p.id === 'moz').shelf.open.value === 2, 'test values cleared in the site products, real ones kept');
+  ok(!s.products.some(p => p.source === C.TEST_SOURCE) && s.products.find(p => p.id === 'moz').shelf.open.value === 3, 'test values cleared in the site products, real ones kept');
   ok(Object.keys(files).some(k => k.startsWith('archive:TEST-Archiv-') && files[k].includes('PP-A-0001')), 'archive copy made first');
   const auditLen = s.audit.length;
   await t.call('/api/staff');

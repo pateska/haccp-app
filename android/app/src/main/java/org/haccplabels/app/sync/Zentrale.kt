@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import org.haccplabels.app.BuildConfig
 import org.haccplabels.app.Store
+import org.haccplabels.app.update.Updater
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -83,6 +84,8 @@ class Zentrale(private val context: Context) {
         prefs.edit().putLong("lastSync", System.currentTimeMillis()).remove("error").apply {
             if (sendSite) putString("sentSite", siteAt)
         }.apply()
+        // A new app version is looked for with every exchange; its errors do not fail the sync.
+        runCatching { Updater(context).check() }
         return changed
     }
 
