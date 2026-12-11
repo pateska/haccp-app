@@ -546,3 +546,21 @@ tr.off { background: var(--red-tint); }
 /* Arabic interface: only the text runs right to left; the layout stays as it is. Each piece of text takes its
    direction from its first letter, so punctuation and numbers land where an Arabic reader expects them. */
 html:lang(ar) #app *, html:lang(ar) #modal-root * { unicode-bidi: plaintext; }
+
+/* Order labels for takeaway (name screen) */
+.order-open { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; border: 2px solid var(--ink); border-radius: 14px; background: var(--paper); color: var(--ink); text-align: left; font-family: var(--head); font-size: clamp(17px, 2.4vw, 21px); font-weight: 700; }
+.order-open svg { width: 28px; height: 28px; flex: none; }
+.order-open small { display: block; font: 500 13px Inter, system-ui, sans-serif; color: var(--muted); margin-top: 2px; }
+.order-providers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.order-providers .toggle { min-height: 56px; font-size: 16px; font-weight: 600; }
+.order-input { font-size: 28px; font-weight: 700; min-height: 60px; letter-spacing: .02em; }
+@media (max-width: 560px) { .order-providers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.order-label { gap: 0; }
+.order-head { display: flex; justify-content: space-between; align-items: center; gap: 2mm; }
+.order-provider { background: #000; color: #fff; font-size: 10pt; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: .4mm 1.6mm; border-radius: .8mm; }
+.order-count { font-size: 15pt; font-weight: 700; line-height: 1; }
+.order-ref { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 700; line-height: 1; overflow: hidden; overflow-wrap: anywhere;
+  font-size: max(9pt, min(calc(var(--label-h) * .42), calc((var(--label-w) - 4mm) * 1.5 / var(--n)))); }
+.order-foot { font-size: 7pt; text-align: center; border-top: .3mm solid #000; padding-top: .5mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modal.order-modal { width: min(640px, 100%); }
+.order-form .quick-foot .print-btn { white-space: nowrap; }

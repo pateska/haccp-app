@@ -156,7 +156,8 @@
     'Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße und Zugänge kommen stündlich aus der Zentrale, ebenso Produktänderungen, die dort für diesen Standort gemacht wurden.':
       'بعد كل تغيير يرسل الجهاز البيانات خلال دقيقتين تقريبًا، وبدون إنترنت فور عودته. حجم الملصق والحسابات وتغييرات المنتجات تأتي من الإدارة المركزية كل ساعة.',
     'Aufgabe nicht gefunden.': 'المهمة غير موجودة.', 'Kein Foto vorhanden.': 'لا توجد صورة.', 'Etikett nicht gefunden.': 'الملصق غير موجود.',
-    'Dieses Etikett ist schon abgeschlossen.': 'هذا الملصق مغلق بالفعل.', 'Das Tablet ist noch nicht eingerichtet.': 'الجهاز غير مُعدّ بعد.'
+    'Dieses Etikett ist schon abgeschlossen.': 'هذا الملصق مغلق بالفعل.', 'Das Tablet ist noch nicht eingerichtet.': 'الجهاز غير مُعدّ بعد.',
+    'Bestellung drucken': 'طباعة الطلب', 'Etiketten für Foodora, Wolt, Lieferando, Abholung': 'ملصقات لـ Foodora وWolt وLieferando والاستلام', 'Bestellnummer': 'رقم الطلب', 'Nummer': 'الرقم', 'Abholung': 'استلام من المطعم'
   };
   const R = [
     [/^(\d+) Aufgaben?$/, m => 'مهام: ' + m[1]],

@@ -176,13 +176,20 @@ class LabelPrinters(
         }
     }
 
-    /** Prints one label picture [copies] times. The picture comes from the page as PNG, at 8 dots per mm. */
+    /**
+     * Prints one label picture [copies] times, or with "pages" several different pictures once each.
+     * The pictures come from the page as PNG, at 8 dots per mm.
+     */
     fun print(job: JSONObject) {
         val config = saved() ?: return emit(event("printed").put("ok", false).put("error", "Kein Drucker eingerichtet."))
-        val label: Bitmap
+        val labels: List<Bitmap>
         try {
-            val png = Base64.decode(job.getString("png"), Base64.DEFAULT)
-            label = BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw IllegalArgumentException("Bild fehlt")
+            val pages = job.optJSONArray("pages")
+            val pngs = if (pages != null && pages.length() > 0) List(minOf(pages.length(), MAX_PAGES)) { pages.getString(it) } else listOf(job.getString("png"))
+            labels = pngs.map { b64 ->
+                val png = Base64.decode(b64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw IllegalArgumentException("Bild fehlt")
+            }
         } catch (e: Exception) {
             return emit(event("printed").put("ok", false).put("error", "Etikett konnte nicht erstellt werden."))
         }
@@ -191,8 +198,8 @@ class LabelPrinters(
             gapMm = config.optDouble("gapMm", 2.0), offsetMm = config.optDouble("offsetMm", 0.0),
             density = config.optInt("density", 8), flip = config.optBoolean("flip", false)
         )
-        val data = Tspl.job(label, setup, job.optInt("copies", 1))
-        if (config.getString("conn") == "log") return emit(writeLog(data, label))
+        val data = Tspl.job(labels, setup, job.optInt("copies", 1))
+        if (config.getString("conn") == "log") return emit(writeLog(data, labels.first()))
         connect { p, error ->
             if (p == null) return@connect emit(event("printed").put("ok", false).put("error", error))
             var answered = false
@@ -263,6 +270,7 @@ class LabelPrinters(
         private const val SEARCH_MS = 10_000L
         private const val CONNECT_MS = 15_000L
         private const val PRINT_MS = 30_000L
+        private const val MAX_PAGES = 20
         private val METHODS = mapOf("usb" to SearchMethod.USB, "lan" to SearchMethod.LAN, "bt" to SearchMethod.BT)
         private val SETTINGS = listOf("gapMm", "offsetMm", "density", "flip")
         private val DEFAULTS = mapOf<String, Any>("gapMm" to 2.0, "offsetMm" to 0.0, "density" to 8, "flip" to false)

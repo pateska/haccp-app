@@ -422,6 +422,20 @@ function labelHtml(l) {
     + '<div>#' + esc(l.no) + '</div>'
     + '</div><div class="label-qr">' + qrSvg(labelQr(l.no)) + '</div></div></div>';
 }
+// Order labels for takeaway: only for finding the right bag, so nothing is saved and there is no QR code.
+const ORDER_PROVIDERS = [
+  { id: 'foodora', name: 'Foodora', field: 'Bestellnummer', numeric: true },
+  { id: 'wolt', name: 'Wolt', field: 'Bestellnummer', numeric: true },
+  { id: 'lieferando', name: 'Lieferando', field: 'Name', numeric: false },
+  { id: 'abholung', name: 'Abholung', field: 'Nummer', numeric: true }
+];
+function orderLabelHtml(o, i, n) {
+  const p = ORDER_PROVIDERS.find(x => x.id === o.provider);
+  // The number or name is as large as fits: --n is its length, the CSS works out the size.
+  return '<div class="label order-label"><div class="order-head"><span class="order-provider">' + esc(p.name) + '</span><span class="order-count">' + i + '/' + n + '</span></div>'
+    + '<div class="order-ref" style="--n:' + Math.max(1, [...o.ref].length) + '">' + esc(o.ref) + '</div>'
+    + '<div class="order-foot">' + esc(o.brand || '') + '</div></div>';
+}
 function areaLabelHtml(a) {
   return '<div class="label device-label"><div class="label-name">' + esc(a.name) + '</div><div class="label-qr">' + qrSvg(areaQr(a.id)) + '</div>'
     + '<div class="label-limit">Reinigung</div></div>';
@@ -435,8 +449,13 @@ function deviceLabelHtml(d) {
 // a picture; otherwise the system print dialog opens.
 function printHtml(html, payload) {
   const qty = payload.qty || 1;
-  if (labelPrinter()) { printOnPrinter(html, qty); return; }
+  if (labelPrinter()) { printOnPrinter([html], qty); return; }
   systemPrint(html.repeat(qty));
+}
+// Several different labels in one go (order labels 1/3, 2/3, 3/3). Nothing is saved.
+function printPages(pages) {
+  if (labelPrinter()) { printOnPrinter(pages, 1, true); return; }
+  systemPrint(pages.join(''));
 }
 function systemPrint(html) {
   $('#print-root').innerHTML = html;
@@ -458,7 +477,7 @@ function labelCss() {
   for (const sheet of document.styleSheets) {
     let rules;
     try { rules = sheet.cssRules; } catch (e) { continue; }
-    for (const r of rules) if (r.selectorText && /(^|[\s,])\.(label|device-label)/.test(r.selectorText)) out.push(r.cssText);
+    for (const r of rules) if (r.selectorText && /(^|[\s,])\.(label|device-label|order-)/.test(r.selectorText)) out.push(r.cssText);
   }
   return out.join('\n');
 }
@@ -499,12 +518,15 @@ function labelPrinter() {
   if (!NATIVE_PRINTER) return null;
   try { return JSON.parse(window.HaccpNative.printerInfo() || 'null'); } catch (e) { return null; }
 }
-async function printOnPrinter(html, qty) {
-  let job;
-  try { job = await labelBitmap(html); } catch (e) { toast(tx('Etikett konnte nicht erstellt werden.'), true); return; }
-  app.printer.last = { html, qty };
+// pages: the labels' HTML; one page is printed qty times, several pages once each, in one job.
+async function printOnPrinter(pages, qty, unsaved) {
+  let jobs;
+  try { jobs = []; for (const html of pages) jobs.push(await labelBitmap(html)); } catch (e) { toast(tx('Etikett konnte nicht erstellt werden.'), true); return; }
+  app.printer.last = { pages, qty, unsaved };
   toast(tx('Wird gedruckt …'));
-  window.HaccpNative.printLabel(JSON.stringify(Object.assign(job, { copies: qty })));
+  const job = Object.assign({}, jobs[0], { copies: qty });
+  if (jobs.length > 1) job.pages = jobs.map(j => j.png);
+  window.HaccpNative.printLabel(JSON.stringify(job));
 }
 // Answers from the app: printers found, status, print results.
 function onPrinter(e) {
@@ -515,12 +537,12 @@ function onPrinter(e) {
   if (e.event === 'printed') {
     if (e.ok) { toast(tx('Gedruckt.')); return; }
     const last = pr.last;
-    openModal('<h2>' + tx('Druck fehlgeschlagen') + '</h2><p>' + esc(e.error || '') + '</p><p class="hint">' + tx('Das Etikett ist gespeichert und kann im Protokoll erneut gedruckt werden.') + '</p>'
+    openModal('<h2>' + tx('Druck fehlgeschlagen') + '</h2><p>' + esc(e.error || '') + '</p><p class="hint">' + (last && last.unsaved ? '' : tx('Das Etikett ist gespeichert und kann im Protokoll erneut gedruckt werden.')) + '</p>'
       + '<div class="btn-row end"><button class="btn" data-a="closeModal">' + tx('Schließen') + '</button>'
       + (last ? '<button class="btn" data-a="modalCustom" data-key="system">' + tx('Über Android drucken') + '</button><button class="btn primary" data-a="modalCustom" data-key="again">' + tx('Erneut versuchen') + '</button>' : '') + '</div>');
     modalHandlers = {
-      again: () => { closeModal(); printOnPrinter(last.html, last.qty); },
-      system: () => { closeModal(); systemPrint(last.html.repeat(last.qty)); }
+      again: () => { closeModal(); printOnPrinter(last.pages, last.qty, last.unsaved); },
+      system: () => { closeModal(); systemPrint(last.pages.map(h => h.repeat(last.qty)).join('')); }
     };
   }
 }
@@ -600,7 +622,9 @@ function viewLogin() {
     + (LOCAL ? '<button class="icon-btn corner-gear" data-a="openAdmin" aria-label="Verwaltung" title="Verwaltung">' + ICON.gear + '</button>' : '')
     + '<div><p class="place">' + esc([app.brand, app.site && app.site.name].filter(Boolean).join(' · ')) + '</p><h1>HACCP-Etiketten</h1></div>'
     + '<div><p class="big-time" data-time>' + esc(fmtTime(now())) + '</p><p class="big-date" data-date>' + esc(fmtDateLong(now())) + '</p></div></div>'
-    + '<div class="login-main">' + updateBannerHtml() + boardHtml() + '<h2 class="title">Wer bereitet vor?</h2>'
+    + '<div class="login-main">' + updateBannerHtml() + boardHtml()
+    + '<button class="order-open" data-a="openOrder">' + ICON.print + '<span>Bestellung drucken<small>Etiketten für Foodora, Wolt, Lieferando, Abholung</small></span></button>'
+    + '<h2 class="title">Wer bereitet vor?</h2>'
     + (app.loginError ? '<div class="notice err">' + esc(app.loginError) + ' <button class="btn" data-a="retryStaff">Erneut versuchen</button></div>' : '')
     + (staff && !staff.length && !app.loginError ? '<div class="notice">Noch keine Namen. Die Leitung legt sie unter „Verwaltung“ → Personal an.</div>' : '')
     + '<div class="people">' + (staff || []).map(p => '<button class="person" data-a="login" data-id="' + esc(p.id) + '"><span class="avatar">' + initial(p.name) + '</span>' + esc(p.name) + '</button>').join('') + '</div>'
@@ -752,6 +776,25 @@ function quickFormHtml() {
     + '<label class="check"><input type="checkbox" name="checked">Allergene geprüft (auch wenn keine enthalten sind)</label></div></div>'
     + '<div class="modal-foot quick-foot"><div class="stepper"><button type="button" class="step" data-a="quickQty" data-d="-1" aria-label="Eins weniger">' + ICON.minus + '</button><p class="val" id="q-qty">' + d.qty + '</p><button type="button" class="step" data-a="quickQty" data-d="1" aria-label="Eins mehr">' + ICON.plus + '</button></div>'
     + '<button class="print-btn" id="q-print">' + ICON.print + '<span>' + esc(printText(d.qty)) + '</span></button></div></form>';
+}
+// Order labels: provider, number or name, how many items. Opens from the name screen, no login needed.
+const ORDER_KEY = 'haccp.order.provider';
+function orderFormHtml() {
+  const o = app.order;
+  const p = ORDER_PROVIDERS.find(x => x.id === o.provider);
+  return '<form data-form="order" class="stack tight order-form"><div class="title-row"><h2>Bestellung drucken</h2><button type="button" class="btn" data-a="closeModal">Abbrechen</button></div>'
+    + '<div class="order-providers">' + ORDER_PROVIDERS.map(x => '<button type="button" class="toggle' + (x.id === o.provider ? ' on' : '') + '" data-a="orderProvider" data-k="' + x.id + '" aria-pressed="' + (x.id === o.provider) + '">' + esc(x.name) + '</button>').join('') + '</div>'
+    + '<div class="field"><label for="o-ref">' + esc(p.field) + '</label><input id="o-ref" name="ref" class="order-input" required maxlength="30" autocomplete="off" spellcheck="false" value="' + esc(o.ref) + '"'
+    + (p.numeric ? ' inputmode="numeric"' : ' autocapitalize="words"') + ' data-autofocus></div>'
+    + '<div class="modal-foot quick-foot"><div class="stepper"><button type="button" class="step" data-a="orderQty" data-d="-1" aria-label="Eins weniger">' + ICON.minus + '</button><p class="val" id="o-qty">' + o.qty + '</p><button type="button" class="step" data-a="orderQty" data-d="1" aria-label="Eins mehr">' + ICON.plus + '</button></div>'
+    + '<button class="print-btn" id="o-print">' + ICON.print + '<span>' + esc(printText(o.qty)) + '</span></button></div></form>';
+}
+function openOrder() {
+  let provider = '';
+  try { provider = localStorage.getItem(ORDER_KEY) || ''; } catch (e) { /* no storage: start with the first */ }
+  if (!ORDER_PROVIDERS.some(x => x.id === provider)) provider = ORDER_PROVIDERS[0].id;
+  app.order = { provider, ref: '', qty: 1 };
+  openModal(orderFormHtml(), 'order-modal');
 }
 const printText = qty => (qty === 1 ? '1 Etikett drucken' : qty + ' Etiketten drucken');
 function openQuick(station) {
@@ -1187,7 +1230,8 @@ const EN = {
     'Head office always has all rights. Changes apply on this tablet from the next action, on other tablets after the next sync.',
   'Produkte bearbeiten': 'Edit products', 'Berichte': 'Reports', 'Schließen': 'Close',
   'Nur die Zentrale oder eine Leitung mit dem Recht „Produkte bearbeiten“ kann ändern.': 'Only head office or a manager with the right "Edit products" can make changes.',
-  'Bildschirm': 'Screen', 'Dichte': 'density', 'Vorschau-Zoom': 'preview zoom', 'Breite in mm': 'Width in mm', 'Höhe in mm': 'Height in mm', 'Probedruck': 'Test print'
+  'Bildschirm': 'Screen', 'Dichte': 'density', 'Vorschau-Zoom': 'preview zoom', 'Breite in mm': 'Width in mm', 'Höhe in mm': 'Height in mm', 'Probedruck': 'Test print',
+  'Bestellung drucken': 'Print order', 'Etiketten für Foodora, Wolt, Lieferando, Abholung': 'Labels for Foodora, Wolt, Lieferando, pickup', 'Bestellnummer': 'Order number', 'Nummer': 'Number', 'Abholung': 'Pickup'
 };
 // Languages: German is the source text; English lives here, the others in public/lang-*.js (window.HaccpLang).
 const LANG_PACKS = Object.assign({ de: { name: 'Deutsch', locale: 'de-AT', dict: {}, rules: [] } }, (typeof window !== 'undefined' && window.HaccpLang) || {});
@@ -1875,6 +1919,20 @@ const actions = {
   },
   group(el) { app.group = el.dataset.g; render(); },
   pickState(el) { app.print.state = el.dataset.k; render(); },
+  openOrder() { openOrder(); },
+  orderProvider(el) {
+    const o = app.order;
+    o.ref = $('#o-ref').value;
+    o.provider = el.dataset.k;
+    try { localStorage.setItem(ORDER_KEY, o.provider); } catch (e) { /* remembered only for now */ }
+    openModal(orderFormHtml(), 'order-modal');
+  },
+  orderQty(el) {
+    const o = app.order;
+    o.qty = Math.min(20, Math.max(1, o.qty + Number(el.dataset.d)));
+    $('#o-qty').textContent = o.qty;
+    $('#o-print span').textContent = tx(printText(o.qty));
+  },
   qty(el) {
     app.print.qty = Math.min(50, Math.max(1, app.print.qty + Number(el.dataset.d)));
     render();
@@ -2199,6 +2257,17 @@ function readProductForm() {
 
 const forms = {
   manualCode(f) { handleScan(f.get('code')); },
+  order(f) {
+    const o = app.order;
+    const ref = String(f.get('ref') || '').trim().replace(/\s+/g, ' ');
+    if (!ref) { $('#o-ref').focus(); return; }
+    const order = { provider: o.provider, ref, brand: app.brand || (app.site && app.site.name) || '' };
+    const pages = [];
+    for (let i = 1; i <= o.qty; i++) pages.push(orderLabelHtml(order, i, o.qty));
+    closeModal();
+    app.order = null;
+    printPages(pages);
+  },
   async quick(f) {
     readQuickForm(f);
     const d = app.quick;

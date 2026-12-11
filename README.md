@@ -276,6 +276,17 @@ The admin tab "Freie Etiketten" lists them grouped by name. "Als Produkt" opens 
 latest values, where the source and allergens must be confirmed. "Ausblenden" only removes an entry from this
 list; the records of printed labels are kept.
 
+## Order labels (takeaway)
+
+"Bestellung drucken" on the name screen, no login needed. It prints bag labels for takeaway orders: pick the
+service (Foodora, Wolt, Lieferando, Abholung), type the order number (Lieferando: the name) and the number of
+items. Each item gets its own label with `1/3`, `2/3`, `3/3`, the service, the number or name as large as fits
+and the restaurant name. Nothing is saved: no record, no log entry, no sync. The tablet remembers the last
+service used.
+
+With a label printer set up in the app, all labels of an order go to the printer in one job (`pages` in the
+print job, one TSPL `PRINT` per label). Otherwise the system print dialog opens with all labels.
+
 ## Codes
 
 - Label QR: `HACCP-E-A-0001` opens the entry in the log. `#A-0001` and `A-0001` also work.

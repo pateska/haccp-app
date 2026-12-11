@@ -20,7 +20,10 @@ object Tspl {
         val flip: Boolean = false
     )
 
-    fun job(label: Bitmap, setup: Setup, copies: Int): ByteArray {
+    fun job(label: Bitmap, setup: Setup, copies: Int): ByteArray = job(listOf(label), setup, copies)
+
+    /** Several labels in one job, each printed [copies] times (order labels 1/3, 2/3, 3/3). */
+    fun job(labels: List<Bitmap>, setup: Setup, copies: Int): ByteArray {
         val out = ByteArrayOutputStream()
         fun line(text: String) = out.write((text + "\r\n").toByteArray(Charsets.US_ASCII))
         line("SIZE ${mm(setup.widthMm)},${mm(setup.heightMm)}")
@@ -29,12 +32,14 @@ object Tspl {
         line("DENSITY ${setup.density.coerceIn(0, 15)}")
         line("DIRECTION ${if (setup.flip) 0 else 1},0")
         line("REFERENCE 0,0")
-        line("CLS")
-        val bytesPerRow = (label.width + 7) / 8
-        out.write("BITMAP 0,0,$bytesPerRow,${label.height},0,".toByteArray(Charsets.US_ASCII))
-        out.write(bits(label, bytesPerRow))
-        out.write("\r\n".toByteArray(Charsets.US_ASCII))
-        line("PRINT ${copies.coerceIn(1, 99)},1")
+        for (label in labels) {
+            line("CLS")
+            val bytesPerRow = (label.width + 7) / 8
+            out.write("BITMAP 0,0,$bytesPerRow,${label.height},0,".toByteArray(Charsets.US_ASCII))
+            out.write(bits(label, bytesPerRow))
+            out.write("\r\n".toByteArray(Charsets.US_ASCII))
+            line("PRINT ${copies.coerceIn(1, 99)},1")
+        }
         return out.toByteArray()
     }
 

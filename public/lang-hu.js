@@ -155,7 +155,8 @@
     'Nach jeder Änderung sendet das Tablet innerhalb von etwa 2 Minuten, ohne Internet sobald es wieder da ist. Etikettgröße und Zugänge kommen stündlich aus der Zentrale, ebenso Produktänderungen, die dort für diesen Standort gemacht wurden.':
       'Minden változás után a tablet kb. 2 percen belül küld, internet nélkül pedig amint újra van kapcsolat. A címkeméret, a hozzáférések és a termékváltozások óránként jönnek a központból.',
     'Aufgabe nicht gefunden.': 'A feladat nem található.', 'Kein Foto vorhanden.': 'Nincs fotó.', 'Etikett nicht gefunden.': 'A címke nem található.',
-    'Dieses Etikett ist schon abgeschlossen.': 'Ez a címke már le van zárva.', 'Das Tablet ist noch nicht eingerichtet.': 'A tablet még nincs beállítva.'
+    'Dieses Etikett ist schon abgeschlossen.': 'Ez a címke már le van zárva.', 'Das Tablet ist noch nicht eingerichtet.': 'A tablet még nincs beállítva.',
+    'Bestellung drucken': 'Rendelés nyomtatása', 'Etiketten für Foodora, Wolt, Lieferando, Abholung': 'Címkék: Foodora, Wolt, Lieferando, átvétel helyben', 'Bestellnummer': 'Rendelésszám', 'Nummer': 'Szám', 'Abholung': 'Átvétel helyben'
   };
   // Text with numbers or names in it. tr translates a fixed part.
   const R = [
