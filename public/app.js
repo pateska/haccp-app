@@ -76,7 +76,7 @@ const $ = (sel, root) => (root || document).querySelector(sel);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const now = () => Date.now() + app.skew;
 const dateOpt = o => Object.assign({ timeZone: TZ }, o);
-const fmtDateLong = t => new Date(t).toLocaleDateString(app.lang === 'en' ? 'en-GB' : 'de-AT', dateOpt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
+const fmtDateLong = t => new Date(t).toLocaleDateString(langPack().locale || 'de-AT', dateOpt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
 const fmtDay = t => new Date(t).toLocaleDateString('de-AT', dateOpt({ day: '2-digit', month: '2-digit', year: 'numeric' }));
 const fmtShort = t => new Date(t).toLocaleDateString('de-AT', dateOpt({ day: '2-digit', month: '2-digit' }));
 const fmtTime = t => new Date(t).toLocaleTimeString('de-AT', dateOpt({ hour: '2-digit', minute: '2-digit' }));
@@ -1189,7 +1189,13 @@ const EN = {
   'Nur die Zentrale oder eine Leitung mit dem Recht „Produkte bearbeiten“ kann ändern.': 'Only head office or a manager with the right "Edit products" can make changes.',
   'Bildschirm': 'Screen', 'Dichte': 'density', 'Vorschau-Zoom': 'preview zoom', 'Breite in mm': 'Width in mm', 'Höhe in mm': 'Height in mm', 'Probedruck': 'Test print'
 };
-const tx = de => (app.lang === 'en' && EN[de]) || de;
+// Languages: German is the source text; English lives here, the others in public/lang-*.js (window.HaccpLang).
+const LANG_PACKS = Object.assign({ de: { name: 'Deutsch', locale: 'de-AT', dict: {}, rules: [] } }, (typeof window !== 'undefined' && window.HaccpLang) || {});
+const langPack = l => LANG_PACKS[l || app.lang] || LANG_PACKS.de;
+// The admin toggle switches between German and the person's own language (English if that is German).
+const otherLang = () => { const own = app.state && app.state.me && app.state.me.lang; return own && own !== 'de' && LANG_PACKS[own] ? own : 'en'; };
+const LANG_OPTIONS = () => Object.keys(LANG_PACKS).map(k => [k, LANG_PACKS[k].name]);
+const tx = de => (app.lang !== 'de' && langPack().dict[de]) || de;
 // The rest of the interface: station screens, messages from the server, the tablet set-up.
 Object.assign(EN, {
   'Pizza-Station': 'Pizza station', 'Beläge, Käse, Saucen, Teig': 'Toppings, cheese, sauces, dough', 'Pasta-Station': 'Pasta station',
@@ -1342,9 +1348,11 @@ const EN_RULES = [
   [/^Admin · (.+)$/, m => 'Admin · ' + m[1]],
   [/^Etikett #?(.+) erneut drucken$/, m => 'Print label ' + m[1] + ' again']
 ];
+LANG_PACKS.en = { name: 'English', locale: 'en-GB', dict: EN, rules: EN_RULES };
 function trUi(s) {
-  if (Object.prototype.hasOwnProperty.call(EN, s)) return EN[s];
-  for (const [re, fn] of EN_RULES) { const m = re.exec(s); if (m) return fn(m); }
+  const pack = langPack();
+  if (Object.prototype.hasOwnProperty.call(pack.dict, s)) return pack.dict[s];
+  for (const [re, fn] of pack.rules) { const m = re.exec(s); if (m) return fn(m, trUi); }
   // "Täglich · zuletzt 06.12. · Anna": each part on its own; names and dates stay as they are.
   if (s.includes('·')) {
     const parts = s.split(/(\s*·\s*)/);
@@ -1371,7 +1379,7 @@ function trElement(el) {
   TR_ATTRS.forEach(a => { const v = el.getAttribute(a); const tr = v && trUi(v.trim()); if (tr) el.setAttribute(a, tr); });
 }
 function translateTree(root) {
-  if (app.lang !== 'en' || !root) return;
+  if (app.lang === 'de' || !root) return;
   if (root.nodeType === 3) return trTextNode(root);
   if (root.nodeType !== 1) return;
   if (root.closest(NO_TR)) return;
@@ -1382,7 +1390,7 @@ function translateTree(root) {
   for (let n = w.nextNode(); n; n = w.nextNode()) { if (n.nodeType === 3) trTextNode(n); else trElement(n); }
 }
 new MutationObserver(list => {
-  if (app.lang !== 'en') return;
+  if (app.lang === 'de') return;
   for (const m of list) m.addedNodes.forEach(translateTree);
 }).observe(document.body, { childList: true, subtree: true });
 document.documentElement.lang = 'de';
@@ -1412,7 +1420,7 @@ function adminFrame(tab, body) {
     + (t.id === 'quick' && app.state.quickItems.length ? ' (' + app.state.quickItems.length + ')' : '')
     + (t.id === 'training' && trainingOpen() ? ' (' + trainingOpen() + ')' : '') + '</a>';
   const title = app.state.site ? 'Admin · ' + app.state.site.name : 'Admin';
-  return topbar({ title, dark: true, back: '#/station', right: '<button class="btn ghost" data-a="toggleLang">' + (app.lang === 'en' ? 'Deutsch' : 'English') + '</button>' })
+  return topbar({ title, dark: true, back: '#/station', right: '<button class="btn ghost" data-a="toggleLang" translate="no">' + (app.lang !== 'de' ? 'Deutsch' : langPack(otherLang()).name) + '</button>' })
     + '<main class="page"><nav class="tabs" aria-label="' + tx('Admin-Bereiche') + '">' + ADMIN_TABS.filter(t => t.show()).map(tabBtn).join('') + '</nav>'
     + (tab !== 'backup' && syncWarning() ? '<a class="notice err drive-warn" href="#/admin/backup">' + esc(syncWarning()) + '</a>' : '') + body + '</main>';
 }
@@ -1545,7 +1553,7 @@ function viewAdminStaff() {
   return adminFrame('staff', '<div class="split list-left fill"><section class="stack tight"><div class="title-row"><h1 class="title">' + tx('Personal') + '</h1><button class="btn primary" data-a="newSimple">' + tx('+ Neu') + '</button></div><div class="card list-rows">'
     + app.state.staff.map(p => '<button class="list-row' + (p.id === d.id ? ' sel' : '') + (p.active ? '' : ' off') + '" data-a="editStaff" data-id="' + esc(p.id) + '"><p class="name">' + esc(p.name) + '</p><span class="tag">' + tx(p.active ? 'aktiv' : 'inaktiv') + '</span></button>').join('')
     + '</div></section><form class="card form" data-form="staff"><h2>' + (d.id ? esc(d.name) : tx('Neue Person')) + '</h2><div class="field"><label for="s-name">' + tx('Name auf Etikett und Protokoll') + '</label><input id="s-name" name="name" required maxlength="40" value="' + esc(d.name) + '"></div>'
-    + '<div class="field"><label for="s-lang">' + tx('Sprache der Oberfläche') + '</label><select id="s-lang" name="lang">' + [['de', 'Deutsch'], ['en', 'English']].map(([v, t]) => '<option value="' + v + '"' + ((d.lang || 'de') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>'
+    + '<div class="field"><label for="s-lang">' + tx('Sprache der Oberfläche') + '</label><select id="s-lang" name="lang">' + LANG_OPTIONS().map(([v, t]) => '<option value="' + v + '"' + ((d.lang || 'de') === v ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>'
     + '<p class="hint">' + tx('Knöpfe und Texte erscheinen in dieser Sprache. Produkte, Geräte, Aufgaben und Etiketten bleiben deutsch.') + '</p></div>'
     + '<div class="btn-row end">' + (d.id ? '<button type="button" class="btn" data-a="toggleStaffActive">' + tx(d.active ? 'Deaktivieren' : 'Aktivieren') + '</button>' : '') + '<button class="btn primary">' + tx('Speichern') + '</button></div></form></div>');
 }
@@ -1602,7 +1610,8 @@ function openTraining(staffId, trainingId, self) {
   const t = self ? (app.state.myTrainings || []).find(x => x.id === trainingId) : app.state.training.defs.find(x => x.id === trainingId);
   const p = self ? { id: app.state.me.staffId, name: app.state.me.name, lang: app.state.me.lang } : app.state.staff.find(x => x.id === staffId);
   if (!t || !p) return;
-  const en = (self ? app.lang : p.lang) === 'en' && t.textEn;
+  // Training texts exist in German and English; every other interface language reads the English text.
+  const en = (self ? app.lang : p.lang) !== 'de' && !!t.textEn;
   openModal('<div class="training-head"><h2 translate="no">' + esc(t.title) + '</h2><p class="hint">' + tx('Für') + ': <strong>' + esc(p.name) + '</strong> · ' + tx('Durchgeführt von') + ': ' + (self ? tx('Selbststudium in der App') : esc(app.state.me.name)) + ' · Version ' + esc(t.version) + '</p>'
     + (t.goal ? '<p class="training-goal" translate="no"><strong>Lernziel:</strong> ' + esc(t.goal) + '</p>' : '') + '</div>'
     + '<div class="training-text" translate="no">' + trainingTextHtml(en ? t.textEn : t.text) + '</div>'
@@ -1762,6 +1771,7 @@ const routeParts = () => (location.hash || '#/').replace(/^#\/?/, '').split('/')
 const routeName = () => routeParts()[0] || '';
 function render() {
   const root = $('#app');
+  document.documentElement.lang = app.lang || 'de';
   if (!app.token || !app.state) {
     const setupDone = !LOCAL || window.HaccpLocal.ready();
     if (setupDone && !app.token && !app.staff && !app.loginError) loadStaff();
@@ -2089,7 +2099,7 @@ const actions = {
     if (res) { toast(el.dataset.name + ' ausgeblendet.'); render(); }
   },
   toggleLang() {
-    app.lang = app.lang === 'en' ? 'de' : 'en';
+    app.lang = app.lang !== 'de' ? 'de' : otherLang();
     render();
   },
   newProduct() { openProductForm(emptyProduct()); },

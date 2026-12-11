@@ -80,6 +80,14 @@
   const route = () => (location.hash.replace(/^#\/?/, '') || 'produkte').split('/')[0];
 
   // --- Views ------------------------------------------------------------------------------
+  // Side menu: on a wide screen it stays as the person left it (localStorage); on a narrow one (phone) it is
+  // closed by default, opens over the page and closes again when a page is chosen.
+  const NAV_KEY = 'haccp.zentrale.nav';
+  const narrow = window.matchMedia('(max-width: 760px)');
+  const navOpen = () => (narrow.matches ? !!app.navOpenSmall : localStorage.getItem(NAV_KEY) !== 'closed');
+  function syncNav() { const sh = $('.shell'); if (sh) sh.classList.toggle('nav-closed', !navOpen()); }
+  narrow.addEventListener('change', () => { app.navOpenSmall = false; syncNav(); });
+
   function render() {
     const root = $('#app');
     if (!app.token || !app.state) {
@@ -101,10 +109,10 @@
     if (!pages.some(p => p[0] === r)) r = 'produkte';
     const cfg = S().config;
     const view = { produkte: viewProducts, standorte: viewSites, zugaenge: viewUsers, schulungen: viewTrainings, berichte: viewReports, einstellungen: viewSettings }[r];
-    root.innerHTML = '<div class="shell"><nav class="side"><div class="brand">HACCP Zentrale<small>' + (cfg.settings && cfg.settings.brand ? esc(cfg.settings.brand) + ' · ' : '') + (cfg.mode === 'test' ? 'Testbetrieb' : 'Echtbetrieb') + '</small></div>'
+    root.innerHTML = '<div class="shell' + (navOpen() ? '' : ' nav-closed') + '"><div class="nav-back" data-a="toggleNav"></div><nav class="side"><div class="brand"><button class="nav-close" data-a="toggleNav" aria-label="Menü einklappen" title="Menü einklappen">‹</button>HACCP Zentrale<small>' + (cfg.settings && cfg.settings.brand ? esc(cfg.settings.brand) + ' · ' : '') + (cfg.mode === 'test' ? 'Testbetrieb' : 'Echtbetrieb') + '</small></div>'
       + pages.map(p => '<a href="#/' + p[0] + '" class="' + (p[0] === r ? 'on' : '') + '">' + p[1] + '</a>').join('')
       + '<div class="me"><span>Angemeldet: <strong>' + esc(S().me.name) + '</strong><br>' + esc(S().me.username) + ' · ' + (isOwner() ? 'Zentrale' : 'Leitung') + '</span><button data-a="logout">Abmelden</button></div></nav>'
-      + '<main class="main">' + view() + '</main></div>';
+      + '<main class="main"><button class="nav-open" data-a="toggleNav" aria-label="Menü öffnen">☰ Menü</button>' + view() + '</main></div>';
     if (r === 'produkte') afterProducts();
   }
 
@@ -352,7 +360,7 @@
       + '<form class="card stack" data-form="user"><h2>' + (d.isNew ? 'Neuer Zugang' : 'Zugang bearbeiten') + '</h2>'
       + '<div class="field"><label for="u-user">Benutzername</label><input id="u-user" name="username" required maxlength="40" autocomplete="off" value="' + esc(d.username) + '"' + (d.isNew ? '' : ' readonly') + '></div>'
       + '<div class="field"><label for="u-name">Anzeigename</label><input id="u-name" name="name" maxlength="60" value="' + esc(d.name) + '"></div>'
-      + '<div class="field"><label for="u-lang">Sprache der Tablet-Verwaltung</label><select id="u-lang" name="lang">' + [['de', 'Deutsch'], ['en', 'English']].map(([v, t]) => '<option value="' + v + '"' + ((d.lang || 'de') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>'
+      + '<div class="field"><label for="u-lang">Sprache der Tablet-Verwaltung</label><select id="u-lang" name="lang">' + [['de', 'Deutsch'], ['en', 'English'], ['hu', 'Magyar'], ['ar', 'العربية']].map(([v, t]) => '<option value="' + v + '"' + ((d.lang || 'de') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>'
       + '<div class="field"><label for="u-role">Rolle</label><select id="u-role" name="role" data-a="roleChange"><option value="manager"' + (manager ? ' selected' : '') + '>Leitung eines oder mehrerer Standorte</option><option value="owner"' + (manager ? '' : ' selected') + '>Zentrale (alles)</option></select></div>'
       + (manager ? '<div class="field"><span class="lbl">Standorte</span><div class="checks">' + cfg.sites.map(s => '<label><input type="checkbox" name="siteIds" value="' + esc(s.id) + '"' + (d.siteIds.includes(s.id) ? ' checked' : '') + '>' + esc(s.name) + '</label>').join('') + '</div></div>'
         + '<div class="field"><span class="lbl">Rechte</span><div class="checks">' + L.perms.map(p => '<label><input type="checkbox" name="perms" value="' + p + '"' + (d.perms.includes(p) ? ' checked' : '') + '>' + PERM_TEXT[p] + '</label>').join('') + '</div></div>' : '')
@@ -472,6 +480,12 @@
   // --- Actions ---------------------------------------------------------------------------------
   const actions = {
     logout,
+    // Only the class changes, so unsaved rows in the products table stay as they are.
+    toggleNav() {
+      if (narrow.matches) app.navOpenSmall = !app.navOpenSmall;
+      else localStorage.setItem(NAV_KEY, navOpen() ? 'closed' : 'open');
+      syncNav();
+    },
     closeModal,
     newProduct() {
       const n = (app.newRows += 1);
@@ -666,6 +680,7 @@
   });
   // A new page shows the newest data: tablets may have sent records in the meantime.
   window.addEventListener('hashchange', async () => {
+    app.navOpenSmall = false;
     app.draft = null;
     app.backups = null;
     render();

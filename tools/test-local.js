@@ -187,6 +187,22 @@ const paired = (cfg, products, siteId, restore) => ({
   ok(r.data.state.me.lang === 'en', 'staff member gets their language at login');
   await t.call('/api/admin/staff', { id: staff[0].id, name: staff[0].name, lang: 'xx', active: true }, own.token);
   ok(JSON.parse(files.site).staff.find(x => x.id === staff[0].id).lang === 'en', 'unknown language keeps the old one');
+  for (const lang of ['hu', 'ar']) {
+    r = await t.call('/api/admin/staff', { id: staff[0].id, name: staff[0].name, lang, active: true }, own.token);
+    ok(r.data.state.staff.find(x => x.id === staff[0].id).lang === lang, 'staff language ' + lang + ' saved');
+  }
+  await t.call('/api/admin/staff', { id: staff[0].id, name: staff[0].name, lang: 'en', active: true }, own.token);
+  // Every language pack translates every German text that English does.
+  {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+    const en = Object.keys(new Function(src.slice(src.indexOf('const EN = {'), src.indexOf('// Languages:')).replace(/^const tx = .*$/m, '') + ';return EN;')());
+    const g = {};
+    for (const l of ['hu', 'ar']) {
+      new Function('self', fs.readFileSync(path.join(__dirname, '..', 'public', 'lang-' + l + '.js'), 'utf8'))(g);
+      const missing = en.filter(k => !(k in g.HaccpLang[l].dict));
+      ok(missing.length === 0, 'lang-' + l + '.js covers every text' + (missing.length ? ': ' + missing.slice(0, 3).join(' | ') : ''));
+    }
+  }
   // Trainings: texts from the Zentrale, signed on the tablet, shown to managers and in the report.
   const hyg = C.saveTraining(cfg, { kind: 'hygiene', title: 'Hygieneschulung', goal: 'Hygieneregeln kennen', validMonths: 12, text: 'Hände waschen, Kühlkette einhalten, Krankheit melden.' });
   setCentral(); t.L.reload();

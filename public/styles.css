@@ -542,3 +542,7 @@ tr.off { background: var(--red-tint); }
 /* App update from the Zentrale, on the name screen */
 .login-main .notice.update-banner { margin-top: 0; margin-bottom: 16px; justify-content: space-between; border-color: var(--red); background: var(--red-pale); }
 .update-banner .sub { font-size: 14px; color: var(--ink-2); }
+
+/* Arabic interface: only the text runs right to left; the layout stays as it is. Each piece of text takes its
+   direction from its first letter, so punctuation and numbers land where an Arabic reader expects them. */
+html:lang(ar) #app *, html:lang(ar) #modal-root * { unicode-bidi: plaintext; }

@@ -17,7 +17,7 @@
   // What an owner can grant a restaurant manager.
   const PERMS = ['staff', 'fridges', 'cleaning', 'quick', 'products', 'reports'];
   // Interface languages, per staff member and per account. Typed-in names and printed labels stay German.
-  const LANGS = ['de', 'en'];
+  const LANGS = ['de', 'en', 'hu', 'ar'];
   const pickLang = (v, old) => (LANGS.includes(v) ? v : old || 'de');
   const DEFAULT_PERMS = ['staff', 'fridges', 'cleaning', 'reports'];
   // Trainings: the Zentrale keeps the texts (config.trainings), each tablet keeps who signed what (site.trainingLog).

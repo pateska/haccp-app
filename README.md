@@ -102,18 +102,17 @@ settings with test mode and going live.
 ## Layout of the code
 
 ```
-server.js        API and static files, 127.0.0.1:3150
-db.js            data/haccp.json, atomic writes, rotating backups (last 40), seed data
-public/app.js    the whole client: router, scanner, views, printing
-public/styles.css  user interface and the printed label
-data/            live data, backups, secret.key (signing key for tokens)
-android/         the tablet app (Kotlin, Gradle); ships public/ and core.js inside the APK
+core.js              all rules and record logic, shared by the tablet (WebView) and the Zentrale (Node)
+public/app.js        the tablet interface: router, scanner, views, translation, printing
+public/local.js      the tablet's offline backend: answers /api/... through core.js, stores via the app
+public/report.js     the Kontrolle report's pages (tablet and Zentrale)
+public/styles.css    user interface; label.css the printed label
+zentrale*.js         the Zentrale server, its files and CSV (see below)
+public-zentrale/     the Zentrale's web pages
+android/             the tablet app (Kotlin, Gradle); ships public/ and core.js inside the APK
+server.js, db.js     local development server only (see Testing)
+tools/               tests, test data, owner account
 ```
-
-`server.js` is the earlier single-restaurant web server (port 3150). It no longer runs live (stopped on
-2026-12-07); the tablets work offline and sync with the Zentrale. It still serves as the local test server
-(`HACCP_DEV_NATIVE=1` runs the tablet interface in a desktop browser). Its admin PIN comes from
-`HACCP_ADMIN_PIN`.
 
 ## Franchise: Zentrale and tablets
 
@@ -177,13 +176,14 @@ A test Zentrale: `PORT=3199 HACCP_ZENTRALE_DATA=/tmp/z node zentrale.js`; the de
 
 ## Login and security
 
-Staff log in by picking their name, without a PIN, and are logged out after 2 minutes of inactivity. The
-admin area has its own PIN; 5 failed attempts lock it for 5 minutes. A name on a record is therefore a
-statement, not proof of who made it.
+Staff log in on the tablet by picking their name, without a PIN, and are logged out after 2 minutes of
+inactivity. A name on a record is therefore a statement, not proof of who made it; the tablet is meant to stay
+in the kitchen.
 
-Anyone who can reach the app can record entries under any name, so the current public tunnel is for test
-data only. Real records need Cloudflare Access or a device PIN, and a strong admin PIN. The server listens
-on `127.0.0.1` and is reached from outside through `cloudflared`.
+The Verwaltung on the tablet opens with a Zentrale account (owner, or a manager of this site) or the site's
+emergency PIN (6–12 digits); 5 failed attempts lock it for 5 minutes. The Zentrale uses its own accounts with
+the same lock (see above). It listens on `127.0.0.1` only; reach it from outside through HTTPS (a reverse proxy
+or a tunnel). Tablets talk to it with a device token from pairing, never with a password.
 
 ## Data rules
 
@@ -207,15 +207,21 @@ blob, which a WebView cannot save, so the export button is hidden in the Android
 
 ## Interface language
 
-Every staff member (Verwaltung, Personal) and every account (Zentrale, Zugänge) has a language: Deutsch or English.
-The tablet switches to it at login and back to German at logout; the Deutsch/English button in the Verwaltung
-header changes it until the next login. The web Zentrale itself stays German.
+Every staff member (Verwaltung, Personal) and every account (Zentrale, Zugänge) has a language: Deutsch, English,
+Magyar or العربية (Arabic). The tablet switches to it at login and back to German at logout; the button in the
+Verwaltung header switches between German and the person's own language until the next login. The web Zentrale
+itself stays German. Training texts exist in German and English; every language other than German reads the
+English text when there is one.
 
 Only fixed interface text is translated: buttons, headings, hints, categories, corrective actions and server
 messages. What people type stays as it is: product, fridge, area and task names, staff names. Printed labels, the
 label preview and the Kontrolle report stay German. The translation runs after rendering (`translateTree` in
 `app.js`, a MutationObserver): whole text nodes and `placeholder`/`title`/`aria-label` are looked up in the `EN`
-table, `EN_RULES` handles text with numbers or names, and parts joined by " · " are translated one by one.
+table, `EN_RULES` handles text with numbers or names, and parts joined by " · " are translated one by one. The
+other languages live in `public/lang-<code>.js` with the same German keys (`window.HaccpLang.<code>`: name,
+locale, dict, rules); `tools/test-local.js` checks that each one covers every text. A new language is a new file,
+its `<script>` in `public/index.html`, its code in `LANGS` (`core.js`) and its name in the Zentrale's account form.
+Arabic keeps the left-to-right layout; each piece of text takes its own direction (`unicode-bidi: plaintext`).
 Anything inside `translate="no"`, `.label`, `#print-root` or the report is skipped. Stored values (e.g. the chosen
 corrective action) stay German.
 
@@ -278,11 +284,13 @@ list; the records of printed labels are kept.
 
 ## Updates and caching
 
-Cloudflare sets browser caching of `.js` and `.css` files to 4 hours, regardless of the server's headers.
-The server therefore puts versioned URLs in `index.html` (`?v=<build>`), with the build taken from the files'
-modification times. An open tab checks the version through `/api/health` every minute and when the user
-returns to it, and reloads unless a modal or a typed measurement is open. Replacing client files needs no
-server restart; changing `server.js` does.
+**Tablet:** the interface ships inside the APK, so a change to `public/` or `core.js` reaches the tablets with a
+new app build (`android/release.sh`), not through the Zentrale.
+
+**Zentrale:** proxies such as Cloudflare may cache `.js` and `.css` for hours regardless of the server's headers.
+The Zentrale therefore puts versioned URLs in `index.html` (`?v=<build>`), with the build taken from the files'
+modification times, and reports it at `/api/health`. Replacing its web files needs no restart; changing
+`zentrale*.js` or `core.js` does.
 
 ## Screen layout
 
@@ -356,16 +364,26 @@ this page is hidden inside the app, since a WebView cannot save downloads.
 
 ## Offline
 
-There is no offline mode. Without the server, no label can be created and no measurement saved; the app shows
-an error message.
+The tablet works fully offline: labels, measurements, cleaning, trainings, the Verwaltung and the Kontrolle
+report all run on the tablet. Without internet only the exchange with the Zentrale waits; the Verwaltung tab
+"Abgleich" shows the last sync and warns after 24 hours without one. New products, settings and accounts reach
+the tablet at the next sync.
 
 ## Testing
 
 `tools/fill-test-data.js` fills a test system with cleaning areas and tasks and with placeholder shelf lives and
 allergens. These carry the source `Testwert (nicht geprüft)` and must be replaced with values from the HACCP plan.
 
-Use a separate instance with its own data, so live data stays safe:
+Use separate instances with their own data, so live data stays safe:
 
 ```bash
-PORT=3199 HACCP_ADMIN_PIN=test-admin HACCP_DATA=/tmp/haccp-test node server.js
+PORT=3199 HACCP_ZENTRALE_DATA=/tmp/z node zentrale.js
 ```
+
+The tablet interface in a desktop browser, with the app's files kept in localStorage (`tools/dev-native.js`):
+
+```bash
+PORT=3198 HACCP_ADMIN_PIN=test-admin HACCP_DATA=/tmp/haccp-dev HACCP_DEV_NATIVE=1 node server.js
+```
+
+`node tools/test-local.js` checks the tablet logic, `node tools/test-zentrale.js` the Zentrale.
